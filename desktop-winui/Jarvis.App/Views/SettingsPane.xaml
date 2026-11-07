@@ -149,6 +149,16 @@
                                         <glass:GlassSegmented x:Name="AppearanceSwitch" Grid.Column="1" Width="320" Items="Dark|Light|High contrast" SelectionChanged="AppearanceSwitch_SelectionChanged" />
                                     </Grid>
                                 </Border>
+                                <Border Style="{StaticResource SettingsCard}">
+                                    <Grid Style="{StaticResource SettingsRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Accent" Style="{StaticResource BodyText}" VerticalAlignment="Center" />
+                                        <glass:GlassSegmented x:Name="AccentSwitch" Grid.Column="1" Width="320" Items="Cyan|Amber" SelectionChanged="AccentSwitch_SelectionChanged" />
+                                    </Grid>
+                                </Border>
                                 <TextBlock x:Name="AppearanceNote" Style="{StaticResource SecondaryFootnoteText}" TextWrapping="Wrap" Margin="4,0" Visibility="Collapsed"
                                            Text="Windows high contrast is on, so Jarvis stays in high contrast." />
                             </StackPanel>

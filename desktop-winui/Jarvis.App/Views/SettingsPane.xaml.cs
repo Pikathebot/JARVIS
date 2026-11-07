@@ -51,6 +51,7 @@ public sealed partial class SettingsPane : UserControl
 
         _syncingAppearance = true;
         AppearanceSwitch.SelectedIndex = (int)Themes.JarvisTheme.Appearance;
+        AccentSwitch.SelectedIndex = (int)Themes.JarvisTheme.Accent;
         _syncingAppearance = false;
         Loaded += SettingsPane_Loaded;
         ShowPage(_page);
@@ -130,6 +131,14 @@ public sealed partial class SettingsPane : UserControl
             return;
         }
         Themes.JarvisTheme.Set(chosen);
+        ShowPage(_page); // nav colours come from the palette
+    }
+
+    /// <summary>Cyan | Amber, in <see cref="JarvisAccent"/> order; applies live app-wide.</summary>
+    private void AccentSwitch_SelectionChanged(object sender, RoutedEventArgs e)
+    {
+        if (_syncingAppearance) return;
+        Themes.JarvisTheme.SetAccent((JarvisAccent)Math.Clamp(AccentSwitch.SelectedIndex, 0, 1));
         ShowPage(_page); // nav colours come from the palette
     }
 

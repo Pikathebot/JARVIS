@@ -26,6 +26,8 @@ public static class JarvisTheme
     // A twin of _dark for the "Default" key: WinUI refuses one dictionary under two keys.
     private static ResourceDictionary _default = null!;
     private static ResourceDictionary _light = null!;
+    private static ResourceDictionary _highContrast = null!;
+    private const string AccentKey = "Accent";
     private static readonly List<WeakReference<Window>> AttachedWindows = new();
 
     /// <summary>Raised after an appearance change has been applied, for code-built content
@@ -36,6 +38,7 @@ public static class JarvisTheme
     /// saved appearance. Call from OnLaunched, before any window is built.</summary>
     public static void Install(Application app)
     {
+        JarvisPalette.Accent = SavedAccent(); // before Build: the brushes bake the chosen accent
         _dark = Build(JarvisPalette.Dark, "jarvis-mark.svg");
         _default = Build(JarvisPalette.Dark, "jarvis-mark.svg");
         _light = Build(JarvisPalette.Light, "jarvis-mark-on-light.svg");
@@ -43,7 +46,8 @@ public static class JarvisTheme
         themes.ThemeDictionaries["Dark"] = _dark;
         themes.ThemeDictionaries["Default"] = _default;
         themes.ThemeDictionaries["Light"] = _light;
-        themes.ThemeDictionaries["HighContrast"] = Build(JarvisPalette.HighContrast, "jarvis-mark.svg");
+        _highContrast = Build(JarvisPalette.HighContrast, "jarvis-mark.svg");
+        themes.ThemeDictionaries["HighContrast"] = _highContrast;
         app.Resources.MergedDictionaries.Add(themes);
         // After the colours: Typography's styles resolve {ThemeResource LabelBrush} etc. from them.
         app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("ms-appx:///Themes/Typography.xaml") });
@@ -51,6 +55,19 @@ public static class JarvisTheme
         var appearance = SystemHighContrast() ? JarvisAppearance.HighContrast : Saved();
         if (appearance == JarvisAppearance.HighContrast) RecolorDark(JarvisPalette.HighContrast);
         JarvisPalette.Appearance = appearance;
+        SetSystemAccent();
+    }
+
+    /// <summary>App.xaml's blue SystemAccentColor family, replaced by the chosen accent so
+    /// WinUI's own controls (selection, caret) match. Picked up by controls created afterwards.</summary>
+    private static void SetSystemAccent()
+    {
+        var c = JarvisPalette.Current;
+        var r = Application.Current.Resources;
+        r["SystemAccentColor"] = c.Accent;
+        r["SystemAccentColorLight1"] = c.AccentText;
+        r["SystemAccentColorDark1"] = c.AccentFill;
+        r["SystemAccentColorDark2"] = c.AccentFill;
     }
 
     /// <summary>Gives a window's root the current appearance and keeps it in step with changes.</summary>
@@ -82,6 +99,45 @@ public static class JarvisTheme
             // Unpackaged runs have no LocalSettings; the choice then lasts for this session.
         }
         Applied?.Invoke();
+    }
+
+    public static JarvisAccent Accent => JarvisPalette.Accent;
+
+    /// <summary>Switches the accent (Cyan or Amber) live and remembers it. Every theme
+    /// dictionary is recoloured in place, since the accent differs per appearance.</summary>
+    public static void SetAccent(JarvisAccent accent)
+    {
+        if (accent == JarvisPalette.Accent) return;
+        JarvisPalette.Accent = accent;
+        RecolorDark(JarvisPalette.Appearance == JarvisAppearance.HighContrast ? JarvisPalette.HighContrast : JarvisPalette.Dark);
+        Recolor(_light, JarvisPalette.Light);
+        Recolor(_highContrast, JarvisPalette.HighContrast);
+        SetSystemAccent();
+        GlassToggle.MaterialChanged();
+        try
+        {
+            global::Windows.Storage.ApplicationData.Current.LocalSettings.Values[AccentKey] = accent.ToString();
+        }
+        catch
+        {
+            // Unpackaged runs have no LocalSettings; the choice then lasts for this session.
+        }
+        Applied?.Invoke();
+    }
+
+    private static JarvisAccent SavedAccent()
+    {
+        try
+        {
+            return global::Windows.Storage.ApplicationData.Current.LocalSettings.Values[AccentKey] is string saved
+                && Enum.TryParse<JarvisAccent>(saved, out var accent)
+                ? accent
+                : JarvisAccent.Cyan;
+        }
+        catch
+        {
+            return JarvisAccent.Cyan;
+        }
     }
 
     /// <summary>The brush for a colour token in the current appearance, for elements built in

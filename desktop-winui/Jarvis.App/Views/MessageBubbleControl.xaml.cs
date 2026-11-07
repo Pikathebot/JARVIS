@@ -78,14 +78,24 @@ public sealed partial class MessageBubbleControl : UserControl
         Unloaded += (_, _) =>
         {
             _renderThrottle.Stop();
-            Themes.JarvisTheme.Applied -= Render;
+            Themes.JarvisTheme.Applied -= OnThemeApplied;
         };
         // Markdown and code runs take their brushes when built; rebuild on an appearance change.
         Loaded += (_, _) =>
         {
-            Themes.JarvisTheme.Applied -= Render;
-            Themes.JarvisTheme.Applied += Render;
+            Themes.JarvisTheme.Applied -= OnThemeApplied;
+            Themes.JarvisTheme.Applied += OnThemeApplied;
         };
+    }
+
+    /// <summary>Render skips when nothing it draws from changed, and a theme change changes none of
+    /// that: without clearing these the old theme's brushes stayed (black text after switching to
+    /// Dark, white after switching to Light).</summary>
+    private void OnThemeApplied()
+    {
+        _rendered = null;
+        _builtTrace = null;
+        Render();
     }
 
     private void Bind(ChatMessage? message)

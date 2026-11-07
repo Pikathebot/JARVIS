@@ -11,6 +11,13 @@ public enum JarvisAppearance
     HighContrast,
 }
 
+/// <summary>The user's accent colour (tokens: cyan* / amber*). Replaces iOS blue app-wide.</summary>
+public enum JarvisAccent
+{
+    Cyan,
+    Amber,
+}
+
 /// <summary>
 /// Every colour Jarvis paints, per appearance: the one source of truth for the design system's
 /// colour tokens (the "Jarvis" Design System artifact, tokens.json v2). The app builds its XAML
@@ -33,7 +40,8 @@ public static class JarvisPalette
         FillPrimary = Hex(0x787880, 0x5C), FillSecondary = Hex(0x787880, 0x52), FillTertiary = Hex(0x767680, 0x3D),
         Separator = Hex(0x545458, 0x99), Outline = Hex(0xFFFFFF, 0x26), Scrim = Hex(0x000000, 0x66),
 
-        AccentText = Hex(0x0A84FF), AccentFill = Hex(0x0071E3),
+        CyanMark = Hex(0x0077C8), CyanText = Hex(0x3FA9F5), CyanFill = Hex(0x0077C8),
+        AmberMark = Hex(0xB85500), AmberText = Hex(0xFF9F4A), AmberFill = Hex(0xB85500),
         StatusSuccess = Hex(0x30D158), StatusWarning = Hex(0xFF9F0A), StatusError = Hex(0xFF453A),
         ToggleOff = Hex(0x787880, 0x52), WindowControlInactive = Hex(0x48484C),
         SyntaxString = Hex(0x30D158), SyntaxNumber = Hex(0xFF9F0A), SyntaxKeyword = Hex(0xBF5AF2), SyntaxType = Hex(0x40C8E0),
@@ -52,7 +60,8 @@ public static class JarvisPalette
         FillPrimary = Hex(0x787880, 0x33), FillSecondary = Hex(0x787880, 0x29), FillTertiary = Hex(0x767680, 0x1F),
         Separator = Hex(0x3C3C43, 0x4A), Outline = Hex(0x000000, 0x1A), Scrim = Hex(0x000000, 0x33),
 
-        AccentText = Hex(0x0062CC), AccentFill = Hex(0x0071E3),
+        CyanMark = Hex(0x0077C8), CyanText = Hex(0x005FA8), CyanFill = Hex(0x0077C8),
+        AmberMark = Hex(0xB85500), AmberText = Hex(0x8A4000), AmberFill = Hex(0xB85500),
         StatusSuccess = Hex(0x1E7B34), StatusWarning = Hex(0xC93400), StatusError = Hex(0xD70015),
         ToggleOff = Hex(0xE9E9EB), WindowControlInactive = Hex(0xD1D1D6),
         SyntaxString = Hex(0x1E7B34), SyntaxNumber = Hex(0xC93400), SyntaxKeyword = Hex(0x8944AB), SyntaxType = Hex(0x0B7285),
@@ -71,7 +80,8 @@ public static class JarvisPalette
         FillPrimary = Hex(0xFFFFFF, 0x3D), FillSecondary = Hex(0xFFFFFF, 0x29), FillTertiary = Hex(0xFFFFFF, 0x1F),
         Separator = Hex(0x8E8E93), Outline = Hex(0xAEAEB2), Scrim = Hex(0x000000, 0xB3),
 
-        AccentText = Hex(0x409CFF), AccentFill = Hex(0x0055AA),
+        CyanMark = Hex(0x6CB6FF), CyanText = Hex(0x6CB6FF), CyanFill = Hex(0x005FA8),
+        AmberMark = Hex(0xFFC970), AmberText = Hex(0xFFC970), AmberFill = Hex(0x8A3F00),
         StatusSuccess = Hex(0x30DB5B), StatusWarning = Hex(0xFFB340), StatusError = Hex(0xFF6961),
         ToggleOff = Hex(0x636366), WindowControlInactive = Hex(0x636366),
         WindowClose = Hex(0xFF6961), WindowMinimize = Hex(0xFFD426), WindowMaximize = Hex(0x30DB5B),
@@ -94,6 +104,21 @@ public static class JarvisPalette
         {
             if (_appearance == value) return;
             _appearance = value;
+            Changed?.Invoke();
+        }
+    }
+
+    private static JarvisAccent _accent = JarvisAccent.Cyan;
+
+    /// <summary>The accent the user chose. Setting it raises <see cref="Changed"/>, like
+    /// <see cref="Appearance"/>; JarvisTheme in the app sets it from the saved setting.</summary>
+    public static JarvisAccent Accent
+    {
+        get => _accent;
+        set
+        {
+            if (_accent == value) return;
+            _accent = value;
             Changed?.Invoke();
         }
     }
@@ -163,10 +188,20 @@ public sealed class JarvisColors
     public Color Scrim { get; init; }
 
     // Accent.
-    public Color Accent => Blue;
-    public Color AccentText { get; init; }
-    public Color AccentFill { get; init; }
-    public Color OnAccent { get; init; } = JarvisPalette.Hex(0xFFFFFF);
+    // Two options per appearance; the user's choice (JarvisPalette.Accent) picks one.
+    public Color CyanMark { get; init; }
+    public Color CyanText { get; init; }
+    public Color CyanFill { get; init; }
+    public Color AmberMark { get; init; }
+    public Color AmberText { get; init; }
+    public Color AmberFill { get; init; }
+
+    private bool Amber => JarvisPalette.Accent == JarvisAccent.Amber;
+    public Color Accent => Amber ? AmberMark : CyanMark;
+    public Color AccentText => Amber ? AmberText : CyanText;
+    public Color AccentFill => Amber ? AmberFill : CyanFill;
+    // The fills are deep (azure, burnt amber), so labels on them are white: 4.7:1 and up.
+    public Color OnAccent => JarvisPalette.Hex(0xFFFFFF);
     public Color FocusRing => AccentText;
 
     // Status (always with a word and an icon).
@@ -247,8 +282,7 @@ public sealed class JarvisColors
         yield return (nameof(Scrim), Scrim);
         yield return (nameof(Accent), Accent);
         yield return (nameof(AccentText), AccentText);
-        yield return (nameof(AccentFill), AccentFill);
-        yield return (nameof(OnAccent), OnAccent);
+        yield return (nameof(AccentFill), AccentFill);        yield return (nameof(OnAccent), OnAccent);
         yield return (nameof(FocusRing), FocusRing);
         yield return (nameof(StatusSuccess), StatusSuccess);
         yield return (nameof(StatusWarning), StatusWarning);

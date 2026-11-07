@@ -3327,6 +3327,19 @@ implementing either from this note.
    Jarvis rather than an iOS imitation: what to keep from iOS, what to change (motion, colour identity, type,
    iconography, the voice/HUD presence, the ambient remarks), and how far to go. Output of the discussion: a short
    decision list that goes into the Design System artifact (`tokens.json`, component specs) before any code.
+   **DECIDED 2026-11-07** (mock: orb B, scratchpad `orb-compare.html`):
+   - Feel: calm by default, dramatic when active. Motion = soft pulse and glow.
+   - Presence = orb **plus** a glow line on the composer edge. Orb is large on the HUD, small (~28 px) elsewhere.
+   - Orb B = arc-reactor structure (two counter-rotating rings) with a plasma-swirl core and soft glow behind.
+   - States: idle 7 s breathe, no ripple; thinking 1.8 s; speaking 0.9 s uneven pulse; **tool running = own look,
+     rings spin the other way, faster**. Driven by events the client already gets (`reasoning`, `tool_start`/`tool_end`,
+     `token`, `VoiceViewModel` speaking); no backend change.
+   - Accent: cyan and amber both ship, switchable in Settings; the accent replaces iOS blue **app-wide**
+     (controls, links, toggles, orb). Needs dark/light/HC values and a contrast check on pale glass.
+   - Constraint: idle animation must run on the compositor (XAML/Composition animations), never through
+     `GlassRenderer` frames (per-frame glass = ~70% GPU and the governor evicts the model); honour Windows
+     "Show animations". Conic gradient and CSS blur have no direct XAML equivalent: translation step needed.
+   - Next: spec in Design System artifact, then implement (a plan item of its own).
 2. **Reducing RAM use further.** Known costs today: the chat model's llama-server, the CPU embedder (cold-started,
    stopped after 300 s idle), Bark on CPU (~3.4 GB, stopped after 300 s idle), the Laya and captioner sidecars, the
    WinUI app and the D3D11 glass renderer, and the Python backend. The 3 h soak (4.29 B8) was flat, so this is about
