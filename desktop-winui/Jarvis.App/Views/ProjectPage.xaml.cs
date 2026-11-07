@@ -578,6 +578,9 @@ public sealed partial class ProjectPage : UserControl
             // The backend skips files whose content is unchanged, so "updated" counts only re-read ones.
             "done" when status.IndexedFiles == 0 => $"Up to date · {files} checked · {time}",
             "done" => $"{status.IndexedFiles} updated · {files} checked · {time}",
+            // No run since the backend started: the stored index's size and last-indexed time.
+            "idle" when status.TotalFiles > 0 =>
+                $"{files} indexed" + (time.Length > 0 ? $" · {time}" : "") + " · Reindex after files change outside Jarvis.",
             _ => "Press Reindex after files change outside Jarvis.",
         };
     }

@@ -4,8 +4,8 @@ Where a workspace's files live (PLAN 4.10).
 A workspace is either *internal* -- a folder Jarvis made for it, ``<workspace_path setting>/
 projects/{id}/`` -- or *external*: a real folder the user picked, which IS the workspace. Jarvis
 reads, indexes and writes files in an external folder, but its own bookkeeping (the vector
-index, artifact history, memory) always stays in the internal project directory, and nothing of
-the user's folder is ever deleted with the workspace.
+index under ``indexes/``) always stays in the internal project directory, and nothing of the
+user's folder is ever deleted with the workspace. Artifacts and memories live in the database.
 
 Uploaded attachments need a home inside the workspace boundary so the file tools can read them
 without an approval: ``files/`` in an internal workspace (as before), ``.jarvis/attachments/``
@@ -26,8 +26,8 @@ def workspaces_root() -> Path:
 
 
 def jarvis_project_dir(project_id: str) -> Path:
-    """Jarvis's own directory for a project: indexes, artifacts, memory (and, for an internal
-    workspace, the workspace itself)."""
+    """Jarvis's own directory for a project: the vector index (and, for an internal workspace,
+    the workspace itself)."""
     return workspaces_root() / "projects" / project_id
 
 

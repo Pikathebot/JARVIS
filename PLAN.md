@@ -2598,9 +2598,15 @@ workspace keeps its information.** Traced in code + the live DB:
    the other. (3) The user wants what was retrieved shown in the chat each turn: a "Searched project files: N
    passages" step row at the top of the reply (live only, not stored in history). (4) **The user wants the right
    panel's frontend and workings overhauled** (it is now Artifacts only: list + raw text view) -- not started; needs
-   a design pass first. **Open:** index status lasts only until the backend restarts (kept in memory); Files has no
-   per-file index state and no Add files; the embedder runs on all cores (`RAG_EMBEDDING_THREADS=0`), so a big
-   first index is still heavy even though repeats are quick; phase 5 clean-up.
+   a design pass first. **Open:** Files has no per-file index state and no Add files; phase 5 clean-up (left: the Default
+   Workspace still points at `backend/` -- needs a decision on where it should live, plus a migration).
+   **Small-items batch (2026-11-07, build+test verified, not seen on device):** the embedder now defaults to 8 threads
+   (`RAG_EMBEDDING_THREADS`, 0 = all cores); after a backend restart the index line shows the stored index ("N files
+   indexed · HH:mm") from the documents table instead of the generic hint; new projects get only `files/` and
+   `indexes/` (the unused `knowledge/ artifacts/ memory/` are no longer made; the indexer still reads `knowledge/` if an
+   old project has it); the `workspaces.py` docstring is corrected; live data cleaned: removed "Test QA Workspace",
+   "QA Test" and "testing" (the user's `D:/scripting` folders untouched) and the stray `proj_indexer_test`,
+   `proj_tool_test`, `6e893a56-` folders.
    **New chat is stored at once (2026-11-07, build+test verified only, not seen on device):** `POST /sessions` -> `MemoryStore.start_session` records the chat the moment New chat is pressed and reuses an existing empty one of the same space/project; empty chats are labelled "New chat" in the sidebar; ephemeral ids are refused.
 4. WinUI: Project page in the chat area, instructions editing, memories list, Files moved, right panel = Artifacts,
    Context popover.
@@ -3310,3 +3316,23 @@ scratch folder, the app was running). **Device-verified 11-01 (user):** Freeform
   `LlamaCppProvider.chat`, so with Jarvis running they reached the live model on :8001 -- now use `use_model_client`.
   Suite 1681 pass. Done with it: the stale comment at `confirmations.py:62-63` and a warning where
   `memory/store.py` drops corrupt `tool_calls` JSON.
+
+### 4.34 Two open discussions with the user (raised 2026-11-07) -- DISCUSS FIRST, nothing to build yet
+
+Both are one-on-one: explore the options with the user, decide together, and only then write code. Do not start
+implementing either from this note.
+
+1. **Making the Jarvis UI unique.** The client follows iOS/iPadOS 26 styling (Liquid Glass, iOS blue and status
+   colours, the "calm instrument" rules in the Design System artifact). The question is what makes it recognisably
+   Jarvis rather than an iOS imitation: what to keep from iOS, what to change (motion, colour identity, type,
+   iconography, the voice/HUD presence, the ambient remarks), and how far to go. Output of the discussion: a short
+   decision list that goes into the Design System artifact (`tokens.json`, component specs) before any code.
+2. **Reducing RAM use further.** Known costs today: the chat model's llama-server, the CPU embedder (cold-started,
+   stopped after 300 s idle), Bark on CPU (~3.4 GB, stopped after 300 s idle), the Laya and captioner sidecars, the
+   WinUI app and the D3D11 glass renderer, and the Python backend. The 3 h soak (4.29 B8) was flat, so this is about
+   the baseline, not a leak. Output of the discussion: measure first (per-process working set at idle, in a chat, in
+   voice mode), then pick what to trim and what it costs in speed or features.
+
+**Next after these notes (user's order):** go through the open items and find which ones are small -- right-panel
+overhaul is not small (needs a design pass); phase 5 clean-up pieces, the embedder thread cap and the Add files
+button are candidates.

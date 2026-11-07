@@ -256,7 +256,7 @@ class Settings(BaseSettings):
     )
     rag_embedding_port: int = Field(default=8003, alias="RAG_EMBEDDING_PORT")
     rag_embedding_idle_seconds: float = Field(default=300.0, alias="RAG_EMBEDDING_IDLE_SECONDS")
-    rag_embedding_threads: int = Field(default=0, alias="RAG_EMBEDDING_THREADS")  # 0 = llama-server default
+    rag_embedding_threads: int = Field(default=8, alias="RAG_EMBEDDING_THREADS")  # 0 = all cores; 8 keeps a first index off the 95% CPU mark on the 20-thread laptop
     rag_embedding_pooling: str = Field(default="mean", alias="RAG_EMBEDDING_POOLING")
     # nomic-embed is trained with these task prefixes; other models want others (or none).
     rag_embedding_query_prefix: str = Field(default="search_query: ", alias="RAG_EMBEDDING_QUERY_PREFIX")

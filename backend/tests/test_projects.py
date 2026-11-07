@@ -66,7 +66,7 @@ def test_create_project_initializes_filesystem_and_subdirectories(project_test_e
     assert project_dir.exists()
 
     # Section 7 filesystem layout verification
-    expected_subdirs = ["files", "knowledge", "artifacts", "memory", "indexes"]
+    expected_subdirs = ["files", "indexes"]
     for sub in expected_subdirs:
         sub_path = project_dir / sub
         assert sub_path.exists(), f"Subdirectory '{sub}' must be created"

@@ -154,7 +154,19 @@ def test_index_status_is_idle_before_any_run_and_404s_for_unknown_projects(batch
         session.add(Project(id="proj-b3-idle", name="Idle", is_active=False))
         session.commit()
 
-    assert client.get("/api/projects/proj-b3-idle/index").json()["state"] == "idle"
+    idle = client.get("/api/projects/proj-b3-idle/index").json()
+    assert idle["state"] == "idle" and idle["total_files"] == 0 and idle["finished_at"] is None
+
+    # After a restart there is no job, but the stored index still says how much it holds.
+    from app.database.models import Document
+    from datetime import datetime
+
+    with Session(engine) as session:
+        session.add(Document(project_id="proj-b3-idle", file_path="a.py", file_name="a.py",
+                             last_indexed_at=datetime(2026, 11, 7, 12, 0, 0)))
+        session.commit()
+    stored = client.get("/api/projects/proj-b3-idle/index").json()
+    assert stored["state"] == "idle" and stored["total_files"] == 1 and stored["finished_at"] > 0
     assert client.get("/api/projects/nope/index").status_code == 404
     assert client.post("/api/projects/nope/index").status_code == 404
 

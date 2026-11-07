@@ -3,18 +3,19 @@ import logging
 import os
 import shutil
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Generator, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlmodel import Session, col, select
 
 from app.config import settings
 from app.workspaces import jarvis_project_dir, validate_workspace_folder
 from app.database import SessionLocal, get_session
-from app.database.models import Project, Session as DBSession
+from app.database.models import Document, Project, Session as DBSession
 
 logger = logging.getLogger("jarvis.routers.projects")
 
@@ -65,14 +66,13 @@ def init_project_filesystem(project_id: str) -> Path:
     └── projects/
         └── {project-id}/
             ├── files/
-            ├── knowledge/
-            ├── artifacts/
-            ├── memory/
             └── indexes/
+    (artifacts and memories live in the database; an older project may still have empty
+    knowledge/ artifacts/ memory/ folders, and the indexer still reads knowledge/ if it exists.)
     """
     workspace_base = Path(settings.workspace_path)
     project_dir = workspace_base / "projects" / project_id
-    subdirs = ["files", "knowledge", "artifacts", "memory", "indexes"]
+    subdirs = ["files", "indexes"]
 
     for sub in subdirs:
         (project_dir / sub).mkdir(parents=True, exist_ok=True)
@@ -361,7 +361,16 @@ def index_status_endpoint(
             detail=f"Project '{project_id}' not found.",
         )
     from app.rag import index_jobs
-    return index_jobs.status(project_id)
+    result = index_jobs.status(project_id)
+    if result["state"] == "idle":
+        # No run since the backend started: say what the stored index holds instead of nothing.
+        count, last = db.exec(
+            select(func.count(Document.id), func.max(Document.last_indexed_at)).where(Document.project_id == project_id)
+        ).one()
+        result["total_files"] = count
+        if last is not None:
+            result["finished_at"] = last.replace(tzinfo=timezone.utc).timestamp()
+    return result
 
 
 # ==========================================
