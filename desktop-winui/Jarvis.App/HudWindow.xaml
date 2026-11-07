@@ -5,6 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:glass="using:Jarvis_Glass"
+    xmlns:views="using:Jarvis_App.Views"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     Title="Jarvis HUD"
     mc:Ignorable="d">
@@ -21,15 +22,10 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <Ellipse
-                    x:Name="MicButton"
-                    Grid.Column="0"
-                    Width="52"
-                    Height="52"
-                    Fill="{ThemeResource FillTertiaryBrush}"
-                    Stroke="{ThemeResource LabelSecondaryBrush}"
-                    StrokeThickness="2"
-                    Tapped="MicButton_Tapped" />
+                <!-- The mic is the presence orb: dim while offline, alive with the voice session's state. -->
+                <Grid x:Name="MicButton" Grid.Column="0" Width="52" Height="52" Background="Transparent" Tapped="MicButton_Tapped">
+                    <views:PresenceOrb x:Name="MicOrb" Width="52" Height="52" Opacity="0.45" />
+                </Grid>
 
                 <StackPanel Grid.Column="1" Margin="12,0" VerticalAlignment="Center">
                     <TextBlock x:Name="StateLabel" Text="Offline" Style="{StaticResource BodyEmphasisText}" Foreground="{ThemeResource LabelSecondaryBrush}" />

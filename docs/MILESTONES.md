@@ -796,3 +796,26 @@ every 400 chars past 2,000); a round that looped or ran to the cap with no answe
 and a short note, its looping text not sent back; llama-server gets `--reasoning-budget 4096` with a message telling it
 to answer (checked that the server starts with it). 1292 backend tests pass; WinUI builds.
 
+
+## A Jarvis identity: accent switch, presence orb, glow line (2026-11-07, PLAN 4.34)
+
+Decided with the user in a question-and-answer pass (mock compared in the browser first): calm by default, dramatic
+when active; Cyan and Amber both ship; presence = an orb plus a glow line on the composer edge.
+
+- **Accent** (`JarvisAccent`, Settings -> Appearance): replaces iOS blue app-wide. One shade for fills and marks
+  (azure #0077C8 / burnt amber #B85500, white labels) -- the soft-tint-plus-edge version looked dull on glass.
+  Found on the way: code-built content (markdown, tool rows) took brushes at creation and kept the old theme's
+  colours after a live switch (the long-standing "unreadable Jarvis text in light theme"); `MessageBubbleControl`
+  now clears its render cache on `JarvisTheme.Applied`.
+- **Orb** (`PresenceOrb`): arc-reactor rings + core + glow, XAML storyboards on rotation/scale/opacity only, so it
+  runs on the compositor and never goes through the glass renderer (idle GPU stayed 0%). Sidebar: 28 px, replaces
+  the logo there. HUD: the 52 px mic is the orb (dim while offline).
+- **State** is derived, not event-driven: `Presence.For(streaming message, voice state)` in `Jarvis.Core` (7 tests).
+  A confirmation card ends the stream without `done`, and it lands on Idle because `IsStreaming` goes false.
+  The Tool look is held for 1.2 s -- most tools finish in well under a second and it flashed past unseen.
+- **Reduce motion** (Settings): Jarvis's own switch, off by default. The first version followed Windows' "Animation
+  effects", which is off on this laptop, so the orb never moved.
+- Fixed in passing: the speaking pulse shared keyframe objects between two animations (a XAML object has one
+  parent), which crashed the app with a stowed exception (0xc000027b) when an answer started streaming.
+- Device-verified by the user: accent look, theme-switch readability, orb states in a chat turn, tool look.
+  Not yet on device: HUD orb, voice-mode states, the Amber accent on every surface.

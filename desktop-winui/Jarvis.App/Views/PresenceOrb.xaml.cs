@@ -19,6 +19,10 @@ public sealed partial class PresenceOrb : UserControl
         nameof(State), typeof(PresenceState), typeof(PresenceOrb),
         new PropertyMetadata(PresenceState.Idle, (d, _) => ((PresenceOrb)d).Apply()));
 
+    /// <summary>True for the orb that lives in the main window: it stands still while that window is
+    /// minimized or hidden. The HUD's orb leaves this off, since the HUD is used with the main window away.</summary>
+    public bool PauseWithMainWindow { get; set; }
+
     private Storyboard? _board;
     private bool _loaded;
 
@@ -47,7 +51,7 @@ public sealed partial class PresenceOrb : UserControl
         if (!_loaded) return;
         Breath.ScaleX = Breath.ScaleY = 1;
         Ripple.Opacity = 0;
-        if (Services.MotionSettings.Reduced)
+        if (Services.MotionSettings.Reduced || (PauseWithMainWindow && Services.MotionSettings.Hidden))
         {
             Glow.Opacity = State == PresenceState.Idle ? 0.2 : 0.4;
             return;

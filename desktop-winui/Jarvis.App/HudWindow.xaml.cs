@@ -185,7 +185,8 @@ public sealed partial class HudWindow : Window
     private void UpdateVoiceVisuals()
     {
         var active = VoiceViewModel.IsActive;
-        MicButton.Stroke = Themes.JarvisTheme.Brush(active ? "Accent" : "LabelSecondary");
+        MicOrb.State = active ? Presence.For(null, VoiceViewModel.State) : PresenceState.Idle;
+        MicOrb.Opacity = active ? 1 : 0.45;
         StateLabel.Text = active ? VoiceViewModel.State switch
         {
             VoiceState.Listening => "Listening",

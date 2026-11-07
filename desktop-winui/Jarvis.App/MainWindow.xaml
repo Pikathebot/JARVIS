@@ -96,7 +96,7 @@
                     <StackPanel Grid.Row="0" Spacing="8">
                         <Grid Height="32" Margin="4,0,0,0">
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                <views:PresenceOrb x:Name="SidebarOrb" Width="28" Height="28" VerticalAlignment="Center" />
+                                <views:PresenceOrb x:Name="SidebarOrb" Width="28" Height="28" VerticalAlignment="Center" PauseWithMainWindow="True" />
                                 <TextBlock Text="Jarvis" Style="{StaticResource Title3Text}" VerticalAlignment="Center" />
                             </StackPanel>
                             <Button x:Name="ComposeButton" Style="{StaticResource IconButtonStyle}" HorizontalAlignment="Right"

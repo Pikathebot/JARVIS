@@ -3339,7 +3339,12 @@ implementing either from this note.
    - Constraint: idle animation must run on the compositor (XAML/Composition animations), never through
      `GlassRenderer` frames (per-frame glass = ~70% GPU and the governor evicts the model); honour Windows
      "Show animations". Conic gradient and CSS blur have no direct XAML equivalent: translation step needed.
-   - Next: spec in Design System artifact, then implement (a plan item of its own).
+   - **BUILT 2026-11-07** (see docs/MILESTONES.md): Cyan/Amber accent switch (7fab073), sidebar orb + composer glow
+     line (23c6dce), HUD mic = orb (build-verified; **unverified on device**: HUD orb, voice states, Amber on every
+     surface). The sidebar orb and glow line stand still while the main window is minimized or hidden (the HUD orb does
+     not). The composer is never disabled in code, so there is no glow line state for that. Known: labels built in
+     code on ProjectPage and MemoryLineCard keep the old colours after a live Dark/Light switch until the page
+     reloads its data (`JarvisTheme.Brush` returns the brush of the theme active at the call).
 2. **Reducing RAM use further.** Known costs today: the chat model's llama-server, the CPU embedder (cold-started,
    stopped after 300 s idle), Bark on CPU (~3.4 GB, stopped after 300 s idle), the Laya and captioner sidecars, the
    WinUI app and the D3D11 glass renderer, and the Python backend. The 3 h soak (4.29 B8) was flat, so this is about

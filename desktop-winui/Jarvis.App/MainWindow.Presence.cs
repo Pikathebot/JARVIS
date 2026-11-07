@@ -1,5 +1,6 @@
 using Jarvis.Core.Models;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media.Animation;
 
@@ -24,6 +25,15 @@ public sealed partial class MainWindow
             if (args.PropertyName == nameof(ViewModels.VoiceViewModel.State)) DispatcherQueue.TryEnqueue(UpdatePresence);
         };
         Services.MotionSettings.Changed += () => DispatcherQueue.TryEnqueue(() => ApplyComposerGlow(_presence ?? PresenceState.Idle));
+        // Nobody sees the orb while the window is minimized or hidden to the tray, so stop its animations.
+        _appWindow.Changed += (_, e) =>
+        {
+            if (e.DidPresenterChange || e.DidVisibilityChange)
+            {
+                Services.MotionSettings.Hidden = !_appWindow.IsVisible
+                    || _appWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+            }
+        };
         UpdatePresence();
     }
 
@@ -63,7 +73,7 @@ public sealed partial class MainWindow
         _composerGlowBoard?.Stop();
         _composerGlowBoard = null;
         ComposerGlow.Opacity = 0.35;
-        if (state == PresenceState.Idle || Services.MotionSettings.Reduced) return;
+        if (state == PresenceState.Idle || Services.MotionSettings.Still) return;
 
         var pulse = new DoubleAnimation
         {
