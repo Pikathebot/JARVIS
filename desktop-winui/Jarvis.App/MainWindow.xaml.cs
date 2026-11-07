@@ -132,6 +132,7 @@ public sealed partial class MainWindow : Window
                 DispatcherQueue.TryEnqueue(UpdateVoiceStateText);
             }
         };
+        InitPresence();
         VoiceViewModel.CommandReceived += (query, route) => DispatcherQueue.TryEnqueue(async () => await HandleVoiceCommandAsync(query, route));
         Services.VoiceModeService.Changed += () => DispatcherQueue.TryEnqueue(UpdateVoiceModeButton);
         _ = Services.VoiceModeService.RefreshAsync(api);

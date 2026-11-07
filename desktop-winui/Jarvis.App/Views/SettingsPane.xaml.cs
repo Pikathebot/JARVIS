@@ -52,6 +52,7 @@ public sealed partial class SettingsPane : UserControl
         _syncingAppearance = true;
         AppearanceSwitch.SelectedIndex = (int)Themes.JarvisTheme.Appearance;
         AccentSwitch.SelectedIndex = (int)Themes.JarvisTheme.Accent;
+        ReduceMotionToggle.IsOn = Services.MotionSettings.Reduced;
         _syncingAppearance = false;
         Loaded += SettingsPane_Loaded;
         ShowPage(_page);
@@ -140,6 +141,12 @@ public sealed partial class SettingsPane : UserControl
         if (_syncingAppearance) return;
         Themes.JarvisTheme.SetAccent((JarvisAccent)Math.Clamp(AccentSwitch.SelectedIndex, 0, 1));
         ShowPage(_page); // nav colours come from the palette
+    }
+
+    private void ReduceMotionToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_syncingAppearance) return;
+        Services.MotionSettings.Reduced = ReduceMotionToggle.IsOn;
     }
 
     private async void SettingsPane_Loaded(object sender, RoutedEventArgs e)

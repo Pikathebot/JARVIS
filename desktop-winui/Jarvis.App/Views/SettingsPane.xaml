@@ -159,6 +159,19 @@
                                         <glass:GlassSegmented x:Name="AccentSwitch" Grid.Column="1" Width="320" Items="Cyan|Amber" SelectionChanged="AccentSwitch_SelectionChanged" />
                                     </Grid>
                                 </Border>
+                                <Border Style="{StaticResource SettingsCard}">
+                                    <Grid Style="{StaticResource SettingsRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock Text="Reduce motion" Style="{StaticResource BodyText}" />
+                                            <TextBlock Text="Keeps the Jarvis orb and the glow on the message box still." Style="{StaticResource SecondaryFootnoteText}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <glass:GlassToggle x:Name="ReduceMotionToggle" Grid.Column="1" VerticalAlignment="Center" Toggled="ReduceMotionToggle_Toggled" />
+                                    </Grid>
+                                </Border>
                                 <TextBlock x:Name="AppearanceNote" Style="{StaticResource SecondaryFootnoteText}" TextWrapping="Wrap" Margin="4,0" Visibility="Collapsed"
                                            Text="Windows high contrast is on, so Jarvis stays in high contrast." />
                             </StackPanel>

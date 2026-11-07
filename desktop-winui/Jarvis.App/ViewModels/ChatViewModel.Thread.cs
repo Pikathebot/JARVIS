@@ -89,6 +89,7 @@ public partial class ChatViewModel
             if (!resumed) Messages.Add(new ChatMessage { Role = MessageRole.User, Content = message, CreatedAt = DateTimeOffset.Now });
             Messages.Add(answer);
             _liveTurns[turnId] = answer;
+            WatchPresence(answer);
         });
         return new ChatStreamCallbacks
         {

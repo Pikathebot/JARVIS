@@ -32,6 +32,25 @@ public partial class ChatViewModel : ObservableObject
     [ObservableProperty]
     public partial bool IsLoading { get; set; }
 
+    /// <summary>The message whose stream drives the presence orb and the composer glow; the
+    /// window derives the state with <see cref="Presence.For"/> whenever its inputs change.</summary>
+    public ChatMessage? PresenceSource { get; private set; }
+
+    public event Action? PresenceInputsChanged;
+
+    private void WatchPresence(ChatMessage message)
+    {
+        PresenceSource = message;
+        message.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(ChatMessage.IsStreaming) or nameof(ChatMessage.Content) or nameof(ChatMessage.TraceVersion))
+            {
+                PresenceInputsChanged?.Invoke();
+            }
+        };
+        PresenceInputsChanged?.Invoke();
+    }
+
     [ObservableProperty]
     public partial string? Error { get; set; }
 
@@ -569,6 +588,7 @@ public partial class ChatViewModel : ObservableObject
         var newTopic = TakeNewTopic();
         _streamingMessage = new ChatMessage { Role = MessageRole.Assistant, IsStreaming = true, HasStructuredReasoning = true };
         Messages.Add(_streamingMessage);
+        WatchPresence(_streamingMessage);
         var reply = _streamingMessage;
 
         var callbacks = new ChatStreamCallbacks
