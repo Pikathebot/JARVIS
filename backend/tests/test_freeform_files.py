@@ -183,7 +183,11 @@ def test_a_file_in_the_users_folders_stays_out_of_the_active_projects_index(tmp_
     try:
         assert _project_for(None, ws / "notes.md") == "idx-scope"
         assert _project_for(None, tmp_path / "home" / "testing.txt") is None
-        assert _project_for("given", tmp_path / "anywhere.txt") == "given"
+        # A workspace chat writing outside its folder (~/Downloads summaries, 2026-10) indexed them into
+        # the project, and the next reindex dropped them again: only the project's own folders count.
+        assert _project_for("idx-scope", ws / "notes.md") == "idx-scope"
+        assert _project_for("idx-scope", tmp_path / "Downloads" / "summary.md") is None
+        assert _project_for("no-such-project", ws / "notes.md") is None
     finally:
         with SessionLocal() as db:
             db.delete(db.get(Project, "idx-scope"))

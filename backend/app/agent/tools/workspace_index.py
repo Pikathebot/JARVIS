@@ -12,26 +12,29 @@ logger = logging.getLogger("jarvis.agent.tools.workspace_index")
 
 
 def _project_for(project_id: Optional[str], path: Path) -> Optional[str]:
-    """The project whose index ``path`` belongs to. With none given, the active project -- but
-    only when the file is inside its workspace or one of its local folders: a Freeform write to
-    ~/testing.txt was indexed into whichever project happened to be active (2026-11-01)."""
-    if project_id:
-        return project_id
+    """The project whose index ``path`` belongs to: the given one, else the active one -- and only
+    when the file is inside its workspace or one of its local folders, the folders a full index pass
+    scans. A Freeform write to ~/testing.txt was indexed into whichever project happened to be active
+    (2026-11-01); a workspace chat's summaries written to ~/Downloads went into that project's index
+    and the next reindex dropped them again (2026-11-08)."""
     from app.database.session import SessionLocal
     from app.database.models import Project
     from app.workspaces import jarvis_project_dir
     from sqlmodel import select
     with SessionLocal() as db:
-        act = db.exec(select(Project).where(Project.is_active == True)).first()  # noqa: E712
-        if act is None:
+        if project_id:
+            proj = db.get(Project, project_id)
+        else:
+            proj = db.exec(select(Project).where(Project.is_active == True)).first()  # noqa: E712
+        if proj is None:
             return None
-        roots = [Path(act.workspace_path) if act.workspace_path else jarvis_project_dir(act.id)]
+        roots = [Path(proj.workspace_path) if proj.workspace_path else jarvis_project_dir(proj.id)]
         try:
-            roots += [Path(f) for f in json.loads(act.local_folders_json or "[]") if f]
+            roots += [Path(f) for f in json.loads(proj.local_folders_json or "[]") if f]
         except (TypeError, ValueError):
             pass
     target = path.resolve()
-    return act.id if any(target == r.resolve() or r.resolve() in target.parents for r in roots) else None
+    return proj.id if any(target == r.resolve() or r.resolve() in target.parents for r in roots) else None
 
 
 def reindex(path: Path, project_id: Optional[str]) -> None:
