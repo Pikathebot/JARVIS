@@ -2616,6 +2616,9 @@ workspace keeps its information.** Traced in code + the live DB:
    Prompt Enhancer's three empty leftovers removed. Default Workspace (`'.'` = `backend/`, 318 Jarvis source files
    / 4,103 chunks indexed) gets its own folder by Alembic 010; a full index pass now also drops files that still
    exist but are no longer in the workspace (folder changed), so its next Reindex clears them. Unverified on device.
+   Same day (ce05324): a file written from a workspace chat is indexed into that project only when it is inside the
+   project's workspace or local folders (summaries written to `~/Downloads` had entered the index, then the next
+   Reindex dropped them). Test-verified only.
 
 ### 4.19 Remote control: Jarvis from the phone -- DONE 2026-10-21 (device-verified; moved to `docs/MILESTONES.md`)
 
@@ -3356,8 +3359,9 @@ implementing either from this note.
    voice mode), then pick what to trim and what it costs in speed or features.
 
 **Next after these notes (user's order):** go through the open items and find which ones are small -- right-panel
-overhaul is not small (needs a design pass); phase 5 clean-up pieces, the embedder thread cap and the Add files
-button are candidates.
+overhaul is not small (needs a design pass). As of 2026-11-08 the embedder thread cap (9bc4631) and phase 5 clean-up
+(62dc17f) are done; the small items left are Project Files' **Add files** and per-file index state (4.18). Then the
+big steps in the agreed order (top of §4): reliability leftovers, the Ornith fine-tune (parked 11-07, 4.13 #10).
 
 ### 4.35 The right panel becomes the artifact panel -- DONE 2026-11-08 (device-verified; moved to `docs/MILESTONES.md`)
 
