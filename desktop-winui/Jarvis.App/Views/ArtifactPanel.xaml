@@ -27,12 +27,16 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel VerticalAlignment="Center">
                 <TextBlock x:Name="TitleText" Style="{StaticResource BodyEmphasisText}" TextTrimming="CharacterEllipsis" MaxLines="1" />
                 <TextBlock x:Name="TypeText" Style="{StaticResource FootnoteText}" Foreground="{ThemeResource LabelSecondaryBrush}" />
             </StackPanel>
-            <Button Grid.Column="1" Style="{StaticResource IconButtonStyle}" ToolTipService.ToolTip="Close" Click="Close_Click">
+            <Button x:Name="PinButton" Grid.Column="1" Style="{StaticResource IconButtonStyle}" Click="Pin_Click">
+                <FontIcon x:Name="PinIcon" Style="{StaticResource JarvisIcon}" Glyph="&#xE718;" FontSize="12" />
+            </Button>
+            <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}" ToolTipService.ToolTip="Close" Click="Close_Click">
                 <FontIcon Style="{StaticResource JarvisIcon}" Glyph="&#xE711;" FontSize="12" Foreground="{ThemeResource LabelSecondaryBrush}" />
             </Button>
         </Grid>

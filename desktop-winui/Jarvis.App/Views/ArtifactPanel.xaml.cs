@@ -72,6 +72,22 @@ public sealed partial class ArtifactPanel : UserControl
         SyncViewSwitch();
         BuildContent();
         if (artifact is not null) UpdateOpenEnabled(Extension(artifact));
+        SyncPin();
+    }
+
+    // The pin is on: accent, as a lit toolbar button is (MainWindow's panel and ephemeral icons).
+    private void SyncPin()
+    {
+        var pinned = _vm?.IsPinned == true;
+        PinIcon.Foreground = Themes.JarvisTheme.Brush(pinned ? "Accent" : "LabelSecondary");
+        ToolTipService.SetToolTip(PinButton, pinned ? "Pinned: stays open in chats without artifacts" : "Keep open in chats without artifacts");
+    }
+
+    private void Pin_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm is null) return;
+        _vm.IsPinned = !_vm.IsPinned;
+        SyncPin();
     }
 
     private void BuildPicker()

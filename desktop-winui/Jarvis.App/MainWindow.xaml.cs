@@ -179,6 +179,11 @@ public sealed partial class MainWindow : Window
         };
         ArtifactPanelView.ResizeRequested += ResizePanel;
         ArtifactPanelView.ResizeFinished += SavePanelWidth;
+        RightPanelViewModel.IsPinned = LoadSetting(PanelPinnedKey) is true;
+        RightPanelViewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ViewModels.RightPanelViewModel.IsPinned)) SaveSetting(PanelPinnedKey, RightPanelViewModel.IsPinned);
+        };
         ProjectPageView.OpenSession = session => SessionsViewModel.SelectAsync(session);
         ProjectPageView.NewChat = () =>
         {
@@ -242,7 +247,8 @@ public sealed partial class MainWindow : Window
             {
                 DispatcherQueue.TryEnqueue(UpdateSessionHighlight);
                 // Another chat: the panel's list was the last chat's, which read as old artifacts.
-                DispatcherQueue.TryEnqueue(() => _ = RefreshArtifactPanelAsync());
+                // Unpinned, it closes there if that chat has none.
+                DispatcherQueue.TryEnqueue(() => _ = RightPanelViewModel.ShowChatAsync(ChatViewModel.ActiveSessionId));
             }
             if (args.PropertyName is nameof(ViewModels.ChatViewModel.ActiveSessionId) or nameof(ViewModels.ChatViewModel.IsEphemeral)
                 or nameof(ViewModels.ChatViewModel.NewTopicPending))
@@ -407,6 +413,20 @@ public sealed partial class MainWindow : Window
     private const double PanelMinWidth = 320;
     private const double PanelMaxWidth = 720;
     private const string PanelWidthKey = "ArtifactPanelWidth";
+    private const string PanelPinnedKey = "ArtifactPanelPinned";
+
+    // unpackaged runs have no LocalSettings: the value then lasts for this session
+    private static object? LoadSetting(string key)
+    {
+        try { return Windows.Storage.ApplicationData.Current.LocalSettings.Values[key]; }
+        catch { return null; }
+    }
+
+    private static void SaveSetting(string key, object value)
+    {
+        try { Windows.Storage.ApplicationData.Current.LocalSettings.Values[key] = value; }
+        catch { }
+    }
     /// <summary>The artifact pane's width: dragged by its edge, remembered between launches.</summary>
     private double _panelWidth = LoadPanelWidth();
     private const double PanelGap = 8;

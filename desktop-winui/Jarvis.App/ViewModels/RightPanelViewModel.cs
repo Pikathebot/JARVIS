@@ -58,8 +58,22 @@ public partial class RightPanelViewModel : ObservableObject
     public string? PreviousContent =>
         Versions.Where(v => v.Version < ShownVersionNumber).OrderByDescending(v => v.Version).FirstOrDefault()?.Content;
 
+    /// <summary>Pinned: the panel stays open in a chat with no artifacts (design system: ArtifactPanel, Opening).</summary>
+    [ObservableProperty]
+    public partial bool IsPinned { get; set; }
+
+    /// <summary>Another chat is open: list its artifacts. The one refresh that may close the panel
+    /// (unpinned, nothing to show); opening it by hand in an empty chat must not shut it again.</summary>
+    public Task ShowChatAsync(string? sessionId)
+    {
+        SessionId = sessionId;
+        return RefreshCoreAsync(closeIfEmpty: true);
+    }
+
     [RelayCommand]
-    public async Task RefreshArtifactsAsync()
+    public Task RefreshArtifactsAsync() => RefreshCoreAsync(closeIfEmpty: false);
+
+    private async Task RefreshCoreAsync(bool closeIfEmpty)
     {
         try
         {
@@ -81,6 +95,7 @@ public partial class RightPanelViewModel : ObservableObject
                     SelectedContent = "";
                     Versions.Clear();
                     ViewChanged?.Invoke();
+                    if (closeIfEmpty && !IsPinned && IsOpen) IsOpen = false;
                 }
                 else if (SelectedArtifact?.Id != target.Id || SelectedArtifact.Version != target.Version)
                 {

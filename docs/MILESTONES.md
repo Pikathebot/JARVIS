@@ -819,3 +819,34 @@ when active; Cyan and Amber both ship; presence = an orb plus a glow line on the
   parent), which crashed the app with a stowed exception (0xc000027b) when an answer started streaming.
 - Device-verified by the user: accent look, theme-switch readability, orb states in a chat turn, tool look.
   Not yet on device: HUD orb, voice-mode states, the Amber accent on every surface.
+
+## The artifact panel, Freeform artifacts, and turns that survive leaving a chat (2026-11-07/08, PLAN 4.35)
+
+Decided with the user in a question-and-answer pass (supersedes the "Context tab?" question in 4.23 and item 4 of
+4.18): the right panel holds artifacts only, done well; files, instructions and memories stay on the project page and
+the context meter in the toolbar. Spec: the Design System artifact's ArtifactPanel card (v52).
+
+- **Panel** (`Views/ArtifactPanel`, `RightPanelViewModel`): a reading surface like the transcript, not a glass slab.
+  Picker when a chat has several, version pill + list, Rendered | Source | Changes, and Copy / Save as file / Open in
+  default app / Ask Jarvis to edit it (fills the composer, does not send). The diff is computed in the client
+  (`Jarvis.Core/Text/LineDiff`, tested); the backend's version endpoints were already there. Resizable by its edge,
+  width remembered. Restore is deliberately not an action.
+- **Whose artifacts:** the open chat's own, in both spaces, reloaded on every chat switch. It used to list whole
+  projects and kept the last chat's list after a switch, which read as "old artifacts"; with no filter at all the
+  backend listed everything, including orphans of deleted chats (4 from Aug-Sep tests were deleted 2026-11-08).
+  A fetch for a chat left meanwhile is dropped.
+- **Opening:** by itself the first time a chat makes an artifact; choosing a chat with none closes it unless pinned
+  (pin in the header, accent when on, remembered); opened by hand in an empty chat it stays open.
+- **Freeform artifacts:** asked for one in Freeform, the model used write_file (`~/pomodoro.md`) and said "saved as
+  an artifact" -- Freeform had no artifact tools. It now offers create/patch/read_artifact (the user's call;
+  update_artifact stays workspace-only since patch covers it; +2,600 chars of head, `HEAD_BUDGET_CHARS`). They
+  belong to the chat with no project; Freeform can't reach a workspace's by ID (`_visible` in `tools/artifacts.py`).
+  An ephemeral Freeform chat can't store one (no session row: the tool returns an error).
+- **Leaving a chat mid-answer** (New chat, another chat) used to cancel the turn: the reply was lost. Now the turn
+  runs on, the reply keeps updating off screen (`_detachedReply` in `ChatViewModel`) and goes back into its chat
+  after the history loads -- still streaming, or with its approval card (an approval prompt is never stored, so the
+  reload alone could not show it). Finished off screen, the stored copy loads instead. A new message or Stop still
+  cancels; only one turn runs at a time.
+- **Launch crash** found on the way: `InitPresence` hooked `_appWindow.Changed` before `_appWindow` was set (the
+  4.34 orb commit); moved after it.
+- Device-verified by the user 2026-11-08 ("everything works good"), except the pin, built after.
