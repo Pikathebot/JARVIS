@@ -3354,3 +3354,28 @@ implementing either from this note.
 **Next after these notes (user's order):** go through the open items and find which ones are small -- right-panel
 overhaul is not small (needs a design pass); phase 5 clean-up pieces, the embedder thread cap and the Add files
 button are candidates.
+
+### 4.35 The right panel becomes the artifact panel -- DECIDED 2026-11-07 (with the user), NOT BUILT
+
+Decided in a question-and-answer pass (supersedes the "Context tab?" question in 4.23 and item 4 of 4.18):
+- **Purpose:** artifacts only, done well. Files, instructions and memories stay on the project page; the context
+  meter stays in the toolbar. No Context or Files tab.
+- **Opening:** opens by itself when an artifact is made; stays shut when there is nothing to show; can be pinned open.
+- **Look:** a reading surface like the transcript (not a glass slab); glass stays on chrome.
+- **Viewing:** rendered preview (markdown like the chat, code with syntax colours, plain text as is); version history
+  switcher; raw/source toggle; diff against the previous version.
+- **Actions:** Copy, Save as file, Open in default app, Ask Jarvis to edit it (prefills the composer).
+- **Size:** resizable by dragging its edge, width remembered between launches.
+- **Backend:** nothing new needed -- `GET /artifacts/{id}/versions`, `.../versions/{n}` and `POST .../restore/{n}`
+  exist. The diff is computed in the client (line diff). Restore is not on the action list; ask before adding it.
+- Next: spec it in the Design System artifact (AppLayout inspector + a new ArtifactPanel card), then build.
+- **2026-11-08, from the first device test (build+test verified, unverified on device):**
+  (1) Launch crashed: `InitPresence` hooked `_appWindow.Changed` before `_appWindow` was set; moved after it.
+  (2) Leaving a chat mid-answer (New chat, another chat) cancelled the turn and lost the reply. Now the turn keeps
+  running in the background, is stored, and the chat reloads when it ends if it is on screen again; a new message or
+  Stop still cancels. Gap: a background turn that stops for an approval shows no card on return (`shortcut:` note).
+  (3) Freeform had no artifact tools: asked for one, the model used write_file (`~/pomodoro.md`) and said "saved as
+  an artifact". Freeform now gets create/patch/read_artifact (the user's call; update_artifact stays workspace-only,
+  +2,600 chars of head), its artifacts have no project and belong to the chat, Freeform can't reach a workspace's
+  by ID, and the panel lists by chat in Freeform. Ephemeral Freeform can't store one (no session row: the tool
+  returns an error). Still open: the unbacked-claim check didn't catch "saved as an artifact" with no artifact call.

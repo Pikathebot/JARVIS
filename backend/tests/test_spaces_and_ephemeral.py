@@ -226,7 +226,7 @@ async def test_freeform_turn_has_no_project_rag_or_project_tools():
         assert "SPACE: Freeform" in _prompt_text(fake.calls[-1])
         assert "SPACE: Freeform" not in fake.calls[-1]["messages"][0]["content"]  # per-turn, not the cached prefix
         offered = _tool_names(fake.calls[-1])
-        assert offered.isdisjoint({"execute_command", "git_status", "create_artifact"})
+        assert offered.isdisjoint({"execute_command", "git_status", "update_artifact"})
         assert "read_file" in offered  # file tools work on the user's own folders (2026-10-17)
 
         with SessionLocal() as db:

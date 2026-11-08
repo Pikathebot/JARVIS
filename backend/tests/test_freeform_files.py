@@ -32,7 +32,31 @@ def test_freeform_offers_four_file_tools_and_nothing_project_bound():
     # list_directory came back 2026-10-24 (Ornith: no cost found, PLAN 4.23c)
     assert not names & {"grep_in_files", "patch_file"}
     # delete_file joined 2026-11-01: without it "delete testing.txt" reached for kill_process
-    assert not names & {"execute_command", "git_status", "create_artifact"}
+    assert not names & {"execute_command", "git_status"}
+
+
+def test_freeform_artifacts_are_its_own(tmp_path, monkeypatch):
+    """Freeform makes real artifacts (2026-11-08: asked for one, it wrote a file and called it an
+    artifact), tied to its chat and no project -- and can't reach a workspace's by ID."""
+    from sqlmodel import SQLModel, create_engine
+    from app.agent.tools import artifacts as art_tools
+    from app.services.artifact_service import ArtifactService
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'artifacts.db'}")
+    SQLModel.metadata.create_all(engine)
+    service = ArtifactService(db_engine=engine)
+    monkeypatch.setattr(art_tools, "ArtifactService", lambda: service)
+
+    assert {"create_artifact", "read_artifact", "patch_artifact"} <= {t.__name__ for t in tools_for_space("FREEFORM")}
+    out = execute_tool("create_artifact", {"name": "note.md", "content": "# Hi", "type": "markdown"}, _ctx())
+    assert out.startswith("Successfully created artifact")
+    mine = service.list_artifacts(session_id="s")
+    assert [a.name for a in mine] == ["note.md"] and mine[0].project_id is None
+    assert "# Hi" in execute_tool("read_artifact", {"artifact_id": mine[0].id}, _ctx())
+
+    theirs = service.create_artifact(name="plan.md", type="markdown", content="x", project_id="proj-1")
+    assert "not found" in execute_tool("read_artifact", {"artifact_id": theirs.id}, _ctx())
+    assert "not found" in execute_tool("patch_artifact", {"artifact_id": theirs.id, "search_block": "x", "replacement_block": "y"}, _ctx())
 
 
 def test_relative_paths_resolve_in_the_users_folders(home):

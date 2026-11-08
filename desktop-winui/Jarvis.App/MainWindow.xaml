@@ -489,67 +489,12 @@
                 x:Name="RightPanel"
                 Grid.Column="2"
                 Margin="8,48,0,0"
+                Material="Thick"
                 SlabCornerRadius="{StaticResource RadiusPanel}"
                 Visibility="Collapsed">
-                    <!--
-                        Tabs are a GlassSegmented (labels rendered inside the glass, the pill
-                        refracts them as it slides); the pages below are plain grids switched
-                        by SelectedIndex in code-behind.
-                    -->
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-                        <Grid Margin="16,10,8,0">
-                            <TextBlock Text="Inspector" Style="{StaticResource HeadlineText}" VerticalAlignment="Center" />
-                            <Button Style="{StaticResource IconButtonStyle}" HorizontalAlignment="Right" ToolTipService.ToolTip="Close" Click="ToggleRightPanel_Click">
-                                <FontIcon Style="{StaticResource JarvisIcon}" Glyph="&#xE711;" FontSize="12" Foreground="{ThemeResource LabelSecondaryBrush}" />
-                            </Button>
-                        </Grid>
-                        <!-- Artifacts only: thinking and tool steps show inline in the message (PLAN 4.23),
-                             Files live on the project page and Context is the line in the toolbar (PLAN 4.18). -->
-                        <Grid Grid.Row="2">
-                            <Grid x:Name="ArtifactsPage" Visibility="Visible">
-                            <Grid Padding="12">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="*" />
-                                </Grid.RowDefinitions>
-                                <Button Content="Refresh" HorizontalAlignment="Stretch" Click="RefreshArtifacts_Click" />
-                                <ListView
-                                    x:Name="ArtifactsList"
-                                    Grid.Row="1"
-                                    MaxHeight="160"
-                                    ItemsSource="{x:Bind RightPanelViewModel.Artifacts}"
-                                    SelectionMode="None">
-                                    <ListView.ItemTemplate>
-                                        <DataTemplate x:DataType="models:Artifact">
-                                            <Grid Padding="8,6" Tapped="ArtifactItem_Tapped" Tag="{x:Bind}">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyText}" TextTrimming="CharacterEllipsis" />
-                                                <TextBlock Grid.Column="1" Text="{x:Bind Type}" Style="{StaticResource CaptionText}" Foreground="{ThemeResource LabelSecondaryBrush}" VerticalAlignment="Center" />
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListView.ItemTemplate>
-                                </ListView>
-                                <ScrollViewer Grid.Row="2" Margin="0,8,0,0">
-                                    <TextBlock
-                                        x:Name="ArtifactContent"
-                                        Text="{x:Bind RightPanelViewModel.SelectedContent, Mode=OneWay}"
-                                        Style="{StaticResource CodeBlockText}"
-                                        TextWrapping="Wrap"
-                                        IsTextSelectionEnabled="True" />
-                                </ScrollViewer>
-                            </Grid>
-                            </Grid>
-                        </Grid>
-                    </Grid>
+                <!-- Artifacts only (PLAN 4.35): thinking and tool steps show inline in the message (PLAN 4.23),
+                     Files live on the project page and Context is the line in the toolbar (PLAN 4.18). -->
+                <views:ArtifactPanel x:Name="ArtifactPanelView" />
             </glass:GlassSlab>
         </Grid>
 

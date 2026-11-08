@@ -363,6 +363,7 @@ def test_per_turn_material_rides_on_the_user_turn_not_the_prefix(memory_test_env
 # +150 on 2026-11-03 for write_file building .docx/.xlsx/.pdf from text (the user's call, PLAN 4.27 writing)
 # +900 on 2026-11-03 for the `coding` tool, LeetCode / Codeforces / AtCoder (the user's call, PLAN 4.23b)
 HEAD_BUDGET_CHARS = {"system": 6200, "FREEFORM": 28150, "WORKSPACE": 38650}  # +300 on 2026-11-01 for enter_game_mode (the user's call)
+HEAD_BUDGET_CHARS["FREEFORM"] += 2600  # 2026-11-08: create/patch/read_artifact in Freeform (the user's call, PLAN 4.35)
 
 
 @pytest.mark.parametrize("space", ["FREEFORM", "WORKSPACE"])

@@ -132,7 +132,6 @@ public sealed partial class MainWindow : Window
                 DispatcherQueue.TryEnqueue(UpdateVoiceStateText);
             }
         };
-        InitPresence();
         VoiceViewModel.CommandReceived += (query, route) => DispatcherQueue.TryEnqueue(async () => await HandleVoiceCommandAsync(query, route));
         Services.VoiceModeService.Changed += () => DispatcherQueue.TryEnqueue(UpdateVoiceModeButton);
         _ = Services.VoiceModeService.RefreshAsync(api);
@@ -170,6 +169,16 @@ public sealed partial class MainWindow : Window
         };
 
         ProjectPageView.Initialize(_api);
+
+        ArtifactPanelView.Attach(RightPanelViewModel, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        ArtifactPanelView.CloseRequested += () => { if (RightPanelViewModel.IsOpen) RightPanelViewModel.Toggle(); };
+        ArtifactPanelView.EditRequested += text =>
+        {
+            ComposerBox.Text = text;
+            ComposerBox.Focus(FocusState.Programmatic);
+        };
+        ArtifactPanelView.ResizeRequested += ResizePanel;
+        ArtifactPanelView.ResizeFinished += SavePanelWidth;
         ProjectPageView.OpenSession = session => SessionsViewModel.SelectAsync(session);
         ProjectPageView.NewChat = () =>
         {
@@ -284,6 +293,7 @@ public sealed partial class MainWindow : Window
             e.Cancel = true;
             _appWindow.Hide();
         };
+        InitPresence(); // hooks _appWindow.Changed, so only once _appWindow exists
 
         // Ctrl+, opens Settings (VirtualKey has no name for the comma key: 188 is VK_OEM_COMMA).
         var settingsKey = new Microsoft.UI.Xaml.Input.KeyboardAccelerator
@@ -389,7 +399,11 @@ public sealed partial class MainWindow : Window
     private const double MinChatWidth = 360;
     private const double SidebarWidth = 260;
     private const double SidebarGap = 8;
-    private const double PanelWidth = 380;
+    private const double PanelMinWidth = 320;
+    private const double PanelMaxWidth = 720;
+    private const string PanelWidthKey = "ArtifactPanelWidth";
+    /// <summary>The artifact pane's width: dragged by its edge, remembered between launches.</summary>
+    private double _panelWidth = LoadPanelWidth();
     private const double PanelGap = 8;
     /// <summary>Room the traffic-light buttons take at the window's top right: three 23 px
     /// cells plus the 16 px inset (the system buttons took 138).</summary>
@@ -400,6 +414,44 @@ public sealed partial class MainWindow : Window
     private bool _sidebarOverlayOpen;
     private bool _sidebarHidden;
 
+    private static double LoadPanelWidth()
+    {
+        try
+        {
+            if (Windows.Storage.ApplicationData.Current.LocalSettings.Values[PanelWidthKey] is double saved)
+            {
+                return Math.Clamp(saved, PanelMinWidth, PanelMaxWidth);
+            }
+        }
+        catch
+        {
+            // unpackaged runs have no LocalSettings
+        }
+        return 380;
+    }
+
+    /// <summary>The user is dragging the pane's edge: take the width, but never leave the chat narrower
+    /// than <see cref="MinChatWidth"/>.</summary>
+    private void ResizePanel(double wanted)
+    {
+        var room = RootGrid.ActualWidth - BodyGrid.Padding.Left - BodyGrid.Padding.Right - MinChatWidth - PanelGap;
+        var max = Math.Max(PanelMinWidth, Math.Min(PanelMaxWidth, room));
+        _panelWidth = Math.Clamp(wanted, PanelMinWidth, max);
+        ApplyResponsiveLayout(RootGrid.ActualWidth);
+    }
+
+    private void SavePanelWidth()
+    {
+        try
+        {
+            Windows.Storage.ApplicationData.Current.LocalSettings.Values[PanelWidthKey] = _panelWidth;
+        }
+        catch
+        {
+            // the width then lasts for this session
+        }
+    }
+
     private void ApplyResponsiveLayout(double width)
     {
         var available = width - BodyGrid.Padding.Left - BodyGrid.Padding.Right;
@@ -409,8 +461,8 @@ public sealed partial class MainWindow : Window
         // open inspector outranks it: when both won't fit beside the chat but the inspector alone
         // would, the sidebar goes compact so the inspector can dock (4.20: at 1280 px the inspector
         // floated over the chat instead, with the transcript printing through it).
-        var panelFitsAlone = available - (PanelWidth + PanelGap) >= MinChatWidth;
-        var panelFitsWithSidebar = available - (SidebarWidth + SidebarGap) - (PanelWidth + PanelGap) >= MinChatWidth;
+        var panelFitsAlone = available - (_panelWidth + PanelGap) >= MinChatWidth;
+        var panelFitsWithSidebar = available - (SidebarWidth + SidebarGap) - (_panelWidth + PanelGap) >= MinChatWidth;
         var sidebarDocked = !_sidebarHidden && available - (SidebarWidth + SidebarGap) >= MinChatWidth
                             && !(panelOpen && !panelFitsWithSidebar && panelFitsAlone);
         var compact = !sidebarDocked;
@@ -445,10 +497,10 @@ public sealed partial class MainWindow : Window
 
         // The inspector docks if the chat still fits beside it and the (docked) sidebar.
         var usedBySidebar = sidebarDocked ? SidebarWidth + SidebarGap : 0;
-        var panelDocked = available - usedBySidebar - (PanelWidth + PanelGap) >= MinChatWidth;
+        var panelDocked = available - usedBySidebar - (_panelWidth + PanelGap) >= MinChatWidth;
         if (panelDocked)
         {
-            RightPanelColumn.Width = new GridLength(panelOpen ? PanelWidth : 0);
+            RightPanelColumn.Width = new GridLength(panelOpen ? _panelWidth : 0);
             Grid.SetColumn(RightPanel, 2);
             RightPanel.HorizontalAlignment = HorizontalAlignment.Stretch;
             RightPanel.Width = double.NaN;
@@ -463,7 +515,7 @@ public sealed partial class MainWindow : Window
             RightPanelColumn.Width = new GridLength(0);
             Grid.SetColumn(RightPanel, 1);
             RightPanel.HorizontalAlignment = HorizontalAlignment.Right;
-            RightPanel.Width = Math.Min(PanelWidth, Math.Max(240, available - 24));
+            RightPanel.Width = Math.Min(_panelWidth, Math.Max(240, available - 24));
             // Floating, it starts below the toolbar so the button that closes it stays reachable.
             RightPanel.Margin = new Thickness(0, ToolbarHeight, 0, 0);
             RightPanel.Padding = new Thickness(0);
@@ -476,7 +528,7 @@ public sealed partial class MainWindow : Window
         TitleBarRow.Margin = new Thickness(0, 0, panelDocked && panelOpen ? 0 : CaptionButtonsWidth, 0);
 
         // A narrow toolbar sheds the VRAM figure first (the popover still has it).
-        var chatWidth = available - usedBySidebar - (panelDocked && panelOpen ? PanelWidth + PanelGap : 0);
+        var chatWidth = available - usedBySidebar - (panelDocked && panelOpen ? _panelWidth + PanelGap : 0);
         StatusVramText.Visibility = chatWidth >= 560 ? Visibility.Visible : Visibility.Collapsed;
         SetStatusPopoverOpen(false);
         SetContextPopoverOpen(false);
@@ -712,15 +764,26 @@ public sealed partial class MainWindow : Window
 
     private string? _inspectorAutoOpenedFor;
 
-    /// <summary>Opens the inspector the first time a chat has an artifact; after that (or once
-    /// the user has closed it) it stays their call.</summary>
+    /// <summary>Opens the inspector the first time a chat has an artifact (after that, or once the user
+    /// has closed it, it stays their call), and refreshes it on every artifact write.</summary>
     private async void AutoOpenInspector()
     {
         var chat = ChatViewModel.ActiveSessionId ?? "";
-        if (_inspectorAutoOpenedFor == chat) return;
-        _inspectorAutoOpenedFor = chat;
-        if (!RightPanelViewModel.IsOpen) RightPanelViewModel.Toggle();
-        await RightPanelViewModel.RefreshArtifactsAsync();
+        if (_inspectorAutoOpenedFor != chat)
+        {
+            _inspectorAutoOpenedFor = chat;
+            if (!RightPanelViewModel.IsOpen) RightPanelViewModel.Toggle();
+        }
+        // Every artifact write re-reads the list, so a pane that is open shows the new version.
+        await RefreshArtifactPanelAsync();
+    }
+
+    /// <summary>A workspace lists its project's artifacts; Freeform has no project, so it lists the
+    /// chat's own (with neither set, the backend would list every artifact there is).</summary>
+    private Task RefreshArtifactPanelAsync()
+    {
+        RightPanelViewModel.SessionId = ChatViewModel.Space == ChatSpace.Freeform ? ChatViewModel.ActiveSessionId : null;
+        return RightPanelViewModel.RefreshArtifactsAsync();
     }
 
     private bool _syncingGovernorToggle;
@@ -1318,18 +1381,7 @@ public sealed partial class MainWindow : Window
         RightPanelViewModel.Toggle();
         if (RightPanelViewModel.IsOpen)
         {
-            await RightPanelViewModel.RefreshArtifactsAsync();
-        }
-    }
-
-    private async void RefreshArtifacts_Click(object sender, RoutedEventArgs e) => await RightPanelViewModel.RefreshArtifactsAsync();
-
-
-    private async void ArtifactItem_Tapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
-    {
-        if (sender is FrameworkElement { Tag: Artifact artifact })
-        {
-            await RightPanelViewModel.SelectArtifactAsync(artifact);
+            await RefreshArtifactPanelAsync();
         }
     }
 

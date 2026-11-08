@@ -92,12 +92,17 @@ def update_artifact(
         return f"Error updating artifact '{clean_id}': {str(e)}"
 
 
+def _visible(art, project_id: Optional[str]) -> bool:
+    """A workspace sees its own artifacts (and old unscoped ones), never another workspace's (tool
+    review, 2026-09-30); Freeform, which has no project, sees only artifacts with none."""
+    if project_id:
+        return not art.project_id or art.project_id == project_id
+    return not art.project_id
+
+
 def _out_of_scope(service, artifact_id: str, project_id: Optional[str]) -> str:
-    """An artifact from another workspace is invisible from this one (tool review, 2026-09-30)."""
-    if not project_id:
-        return ""
     art = service.get_artifact(artifact_id)
-    if art and art.project_id and art.project_id != project_id:
+    if art and not _visible(art, project_id):
         return f"Error: Artifact with ID '{artifact_id}' not found in this workspace."
     return ""
 
@@ -128,7 +133,7 @@ def patch_artifact(
     try:
         service = ArtifactService()
         art = service.get_artifact(clean_id)
-        if not art or (project_id and art.project_id and art.project_id != project_id):
+        if not art or not _visible(art, project_id):
             return f"Error: Artifact with ID '{clean_id}' not found in this workspace."
         current = (art.content or "").replace("\r\n", "\n")
         search = search_block.replace("\r\n", "\n")
@@ -168,7 +173,7 @@ def read_artifact(artifact_id: str, project_id: Optional[str] = None) -> str:
     try:
         service = ArtifactService()
         art = service.get_artifact(clean_id)
-        if not art or (project_id and art.project_id and art.project_id != project_id):
+        if not art or not _visible(art, project_id):
             return f"Error: Artifact with ID '{clean_id}' not found in this workspace."
         return (
             f"Artifact: {art.name} (ID: {art.id})\n"

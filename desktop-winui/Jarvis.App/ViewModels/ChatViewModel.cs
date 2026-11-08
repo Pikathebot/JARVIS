@@ -23,6 +23,7 @@ public partial class ChatViewModel : ObservableObject
     private CancellationTokenSource? _abort;
     private string _lastUserPrompt = "";
     private ChatMessage? _streamingMessage;
+    private readonly HashSet<ChatMessage> _detachedReplies = []; // turns still answering in a chat left meanwhile (UI thread only)
 
     public ObservableCollection<ChatMessage> Messages { get; } = new();
 
@@ -365,7 +366,15 @@ public partial class ChatViewModel : ObservableObject
 
     private void ClearTranscript()
     {
-        _abort?.Cancel();
+        // Leaving a chat mid-answer leaves the turn running: the backend stores the answer when it
+        // ends, and RunStreamAsync reloads the chat then if it is back on screen. It only stops
+        // drawing here. A new message (RunStreamAsync) or Stop still cancels it.
+        if (_streamingMessage is { } running)
+        {
+            _detachedReplies.Add(running);
+            _streamingMessage = null;
+            IsLoading = false;
+        }
         Messages.Clear();
         PendingConfirmations.Clear();
         LatestRetrieval = null;
@@ -586,10 +595,12 @@ public partial class ChatViewModel : ObservableObject
         Services.ForegroundGrant.ToBackend();
 
         var newTopic = TakeNewTopic();
+        var turnSession = ActiveSessionId;
         _streamingMessage = new ChatMessage { Role = MessageRole.Assistant, IsStreaming = true, HasStructuredReasoning = true };
         Messages.Add(_streamingMessage);
         WatchPresence(_streamingMessage);
         var reply = _streamingMessage;
+        bool Shown() => ReferenceEquals(_streamingMessage, reply); // false once its chat was left
 
         var callbacks = new ChatStreamCallbacks
         {
@@ -599,14 +610,16 @@ public partial class ChatViewModel : ObservableObject
             OnCompacted = e => Post(() => { if (_streamingMessage is { } reply) InsertCompacted(e, reply); }),
             OnToolStart = e => Post(() => AddToolStep(e.Tool, e.Args, ToolStatus.Running)),
             OnToolEnd = e => Post(() => CompleteToolStep(e.Tool, e.Status, e.Result)),
-            OnConfirmationRequired = e => Post(() => HandleConfirmationRequired(e)),
+            // shortcut: a turn left mid-answer that stops for an approval shows no card when its chat
+            // is reopened (the backend times it out); add a pending-approval reload if that bites.
+            OnConfirmationRequired = e => Post(() => { if (Shown()) HandleConfirmationRequired(e); }),
             OnRetrievalContext = e => Post(() =>
             {
                 LatestRetrieval = e;
                 AddRetrievalStep(e);
             }),
             OnDone = e => Post(() => HandleDone(e)),
-            OnError = e => Post(() => HandleError(e.Error)),
+            OnError = e => Post(() => { if (Shown()) HandleError(e.Error); }),
             OnEpisode = e => Post(() => HandleEpisode(e)),
         };
 
@@ -629,11 +642,17 @@ public partial class ChatViewModel : ObservableObject
             // The stream client swallows its own cancellation and returns, and a dropped stream
             // returns too: either way a bubble still streaming here gets no done, card or error.
             // Queued behind the turn's callbacks, so one that finished is left as it is.
-            Post(() => StopReply(reply));
+            Post(() =>
+            {
+                StopReply(reply);
+                // Left mid-answer and now back on that chat: the stored answer is the one to show.
+                if (_detachedReplies.Remove(reply) && ActiveSessionId == turnSession && !IsLoading && !IsEphemeral)
+                    _ = LoadSessionAsync(turnSession);
+            });
         }
         catch (ApiException ex) when (ex.StatusCode == 429)
         {
-            Post(() => HandleError("Jarvis is under heavy load right now (governor limit). Try again shortly."));
+            Post(() => { if (Shown()) HandleError("Jarvis is under heavy load right now (governor limit). Try again shortly."); });
         }
         catch (OperationCanceledException)
         {
@@ -644,10 +663,11 @@ public partial class ChatViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            Post(() => HandleError(ex.Message));
+            Post(() => { if (Shown()) HandleError(ex.Message); });
         }
         finally
         {
+            Post(() => _detachedReplies.Remove(reply)); // cancelled or failed: nothing to reload
             // A turn that was sent over must not clear the loading state of the one replacing it.
             Post(() => { if (ReferenceEquals(_abort, mine)) IsLoading = false; });
         }

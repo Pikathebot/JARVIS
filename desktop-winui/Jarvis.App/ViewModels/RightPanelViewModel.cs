@@ -35,6 +35,13 @@ public partial class RightPanelViewModel : ObservableObject
     [ObservableProperty]
     public partial string SelectedContent { get; set; } = "";
 
+    /// <summary>The version being read; 0 means the latest.</summary>
+    [ObservableProperty]
+    public partial int ShownVersion { get; set; }
+
+    /// <summary>The artifact, its version list or the shown version changed: the panel redraws.</summary>
+    public event Action? ViewChanged;
+
     public RightPanelViewModel(JarvisApiClient api, DispatcherQueue dispatcher)
     {
         _api = api;
@@ -44,16 +51,43 @@ public partial class RightPanelViewModel : ObservableObject
     [RelayCommand]
     public void Toggle() => IsOpen = !IsOpen;
 
+    /// <summary>The version number being shown (the artifact's own when reading the latest).</summary>
+    public int ShownVersionNumber => ShownVersion != 0 ? ShownVersion : SelectedArtifact?.Version ?? 0;
+
+    /// <summary>The text of the version before the one shown, or null when this is the first.</summary>
+    public string? PreviousContent =>
+        Versions.Where(v => v.Version < ShownVersionNumber).OrderByDescending(v => v.Version).FirstOrDefault()?.Content;
+
     [RelayCommand]
     public async Task RefreshArtifactsAsync()
     {
         try
         {
             var artifacts = await _api.FetchArtifactsAsync(SessionId, ProjectId).ConfigureAwait(false);
-            _dispatcher.TryEnqueue(() =>
+            _dispatcher.TryEnqueue(async () =>
             {
                 Artifacts.Clear();
-                foreach (var artifact in artifacts) Artifacts.Add(artifact);
+                foreach (var artifact in artifacts.OrderByDescending(a => a.UpdatedAt, StringComparer.Ordinal)) Artifacts.Add(artifact);
+
+                // Keep reading the same artifact if it is still here (and re-read it when it gained a
+                // version); otherwise show the newest one.
+                var current = SelectedArtifact is null ? null : Artifacts.FirstOrDefault(a => a.Id == SelectedArtifact.Id);
+                var target = current ?? Artifacts.FirstOrDefault();
+                if (target is null)
+                {
+                    SelectedArtifact = null;
+                    SelectedContent = "";
+                    Versions.Clear();
+                    ViewChanged?.Invoke();
+                }
+                else if (SelectedArtifact?.Id != target.Id || SelectedArtifact.Version != target.Version)
+                {
+                    await SelectArtifactAsync(target);
+                }
+                else
+                {
+                    ViewChanged?.Invoke(); // the list itself may have changed
+                }
             });
         }
         catch
@@ -67,28 +101,33 @@ public partial class RightPanelViewModel : ObservableObject
     {
         SelectedArtifact = artifact;
         SelectedContent = artifact.Content;
+        ShownVersion = 0;
         Versions.Clear();
+        ViewChanged?.Invoke();
 
         try
         {
             var versions = await _api.FetchArtifactVersionsAsync(artifact.Id).ConfigureAwait(false);
             _dispatcher.TryEnqueue(() =>
             {
-                foreach (var version in versions) Versions.Add(version);
+                if (SelectedArtifact?.Id != artifact.Id) return; // another artifact was picked meanwhile
+                Versions.Clear();
+                foreach (var version in versions.OrderBy(v => v.Version)) Versions.Add(version);
+                ViewChanged?.Invoke();
             });
         }
         catch
         {
-            // single-version artifacts commonly 404 the versions endpoint — not an error
+            // an artifact with no versions listed is read as its one current text
         }
     }
 
     [RelayCommand]
-    public async Task SelectVersionAsync(ArtifactVersion version)
+    public void SelectVersion(ArtifactVersion version)
     {
-        // Backend returns full version content already via FetchArtifactVersionsAsync, so this
-        // just switches the displayed text — no extra round trip needed.
+        // The version list already carries each version's text, so this is local.
         SelectedContent = version.Content;
-        await Task.CompletedTask;
+        ShownVersion = version.Version == SelectedArtifact?.Version ? 0 : version.Version;
+        ViewChanged?.Invoke();
     }
 }

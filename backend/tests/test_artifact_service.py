@@ -184,14 +184,14 @@ def test_patch_artifact_replaces_one_block_and_versions_it(isolated_artifact_ser
         conversation_id="c", project_id="p", created_by="agent",
     )
 
-    out = art_tools.patch_artifact(art.id, "# Plan", "# Launch plan")
+    out = art_tools.patch_artifact(art.id, "# Plan", "# Launch plan", project_id="p")  # execute_tool injects it
     assert out.startswith("Patched 'plan.md'") and "version 2" in out
     assert isolated_artifact_service.get_artifact(art.id).content.startswith("# Launch plan\n")
 
-    assert "appears 2 times" in art_tools.patch_artifact(art.id, "Step two", "Step 2")
-    assert "2 replacement(s)" in art_tools.patch_artifact(art.id, "Step two", "Step 2", replace_all=True)
+    assert "appears 2 times" in art_tools.patch_artifact(art.id, "Step two", "Step 2", project_id="p")
+    assert "2 replacement(s)" in art_tools.patch_artifact(art.id, "Step two", "Step 2", replace_all=True, project_id="p")
 
-    miss = art_tools.patch_artifact(art.id, "Step tree", "x")
+    miss = art_tools.patch_artifact(art.id, "Step tree", "x", project_id="p")
     assert "isn't in 'plan.md'" in miss and "Step one" in miss
     assert isolated_artifact_service.get_artifact(art.id).version == 3
 
