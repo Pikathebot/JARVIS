@@ -190,6 +190,7 @@ public partial class ChatViewModel
                 _threadHead = page.Messages.Count > 0 && ReadNumber(page.Messages[^1], "id") is double newest ? (long)newest : 0;
                 _sawOwnTurn = false;
                 foreach (var item in BuildThreadItems(page.Messages)) Messages.Add(item);
+                ReattachReply(ThreadId);
             });
         }
         catch (HttpRequestException ex)

@@ -3378,4 +3378,10 @@ Decided in a question-and-answer pass (supersedes the "Context tab?" question in
   an artifact". Freeform now gets create/patch/read_artifact (the user's call; update_artifact stays workspace-only,
   +2,600 chars of head), its artifacts have no project and belong to the chat, Freeform can't reach a workspace's
   by ID, and the panel lists by chat in Freeform. Ephemeral Freeform can't store one (no session row: the tool
-  returns an error). Still open: the unbacked-claim check didn't catch "saved as an artifact" with no artifact call.
+  returns an error). The false "saved as an artifact" claim went with it (the tools exist now).
+  (4) Old artifacts showed: the panel kept the last chat's list after a switch and listed whole projects; it now
+  lists only the open chat's own and reloads on every switch. 4 orphans of deleted chats (Aug-Sep tests) deleted.
+  (5) Coming back to a chat left mid-answer showed nothing until the answer was stored, and an approval it stopped
+  for never came back. The reply now keeps updating off screen and goes back into its chat on return, still
+  streaming or with its card. **(1)-(5) device-checked 2026-11-08 ("everything works good").**
+  Left: deleting a chat still orphans its artifacts (FK SET NULL) -- invisible now, but they pile up.

@@ -23,7 +23,10 @@ public partial class ChatViewModel : ObservableObject
     private CancellationTokenSource? _abort;
     private string _lastUserPrompt = "";
     private ChatMessage? _streamingMessage;
-    private readonly HashSet<ChatMessage> _detachedReplies = []; // turns still answering in a chat left meanwhile (UI thread only)
+    // A reply whose chat was left while it streamed or waited for an approval: it keeps updating
+    // off screen and goes back into that chat, card and all, when it is opened again (UI thread only).
+    private ChatMessage? _detachedReply;
+    private string? _detachedSession;
 
     public ObservableCollection<ChatMessage> Messages { get; } = new();
 
@@ -366,15 +369,17 @@ public partial class ChatViewModel : ObservableObject
 
     private void ClearTranscript()
     {
-        // Leaving a chat mid-answer leaves the turn running: the backend stores the answer when it
-        // ends, and RunStreamAsync reloads the chat then if it is back on screen. It only stops
-        // drawing here. A new message (RunStreamAsync) or Stop still cancels it.
-        if (_streamingMessage is { } running)
+        // Leaving a chat mid-answer (or with its approval card up) leaves the turn alone: the reply
+        // keeps updating off screen and ReattachReply puts it back when the chat is reopened. A new
+        // message (RunStreamAsync) or Stop still cancels a running one.
+        var keep = _streamingMessage
+            ?? Messages.LastOrDefault(m => m.PendingConfirmations.Any(PendingConfirmations.Contains));
+        if (keep is not null && !ReferenceEquals(keep, _detachedReply))
         {
-            _detachedReplies.Add(running);
-            _streamingMessage = null;
-            IsLoading = false;
+            _detachedReply = keep;
+            _detachedSession = ActiveSessionId;
         }
+        if (_streamingMessage is not null) IsLoading = false;
         Messages.Clear();
         PendingConfirmations.Clear();
         LatestRetrieval = null;
@@ -410,6 +415,7 @@ public partial class ChatViewModel : ObservableObject
             {
                 if (ActiveSessionId != sessionId) return; // user already switched again
                 foreach (var msg in MapHistory(raw)) Messages.Add(msg);
+                ReattachReply(sessionId);
             });
         }
         catch (Exception ex)
@@ -595,12 +601,12 @@ public partial class ChatViewModel : ObservableObject
         Services.ForegroundGrant.ToBackend();
 
         var newTopic = TakeNewTopic();
-        var turnSession = ActiveSessionId;
         _streamingMessage = new ChatMessage { Role = MessageRole.Assistant, IsStreaming = true, HasStructuredReasoning = true };
         Messages.Add(_streamingMessage);
         WatchPresence(_streamingMessage);
         var reply = _streamingMessage;
-        bool Shown() => ReferenceEquals(_streamingMessage, reply); // false once its chat was left
+        // On screen: false while its chat is left (the reply still updates off screen) or once it ended.
+        bool Shown() => ReferenceEquals(_streamingMessage, reply) && !ReferenceEquals(_detachedReply, reply);
 
         var callbacks = new ChatStreamCallbacks
         {
@@ -610,12 +616,10 @@ public partial class ChatViewModel : ObservableObject
             OnCompacted = e => Post(() => { if (_streamingMessage is { } reply) InsertCompacted(e, reply); }),
             OnToolStart = e => Post(() => AddToolStep(e.Tool, e.Args, ToolStatus.Running)),
             OnToolEnd = e => Post(() => CompleteToolStep(e.Tool, e.Status, e.Result)),
-            // shortcut: a turn left mid-answer that stops for an approval shows no card when its chat
-            // is reopened (the backend times it out); add a pending-approval reload if that bites.
-            OnConfirmationRequired = e => Post(() => { if (Shown()) HandleConfirmationRequired(e); }),
+            OnConfirmationRequired = e => Post(() => HandleConfirmationRequired(e)),
             OnRetrievalContext = e => Post(() =>
             {
-                LatestRetrieval = e;
+                if (Shown()) LatestRetrieval = e;
                 AddRetrievalStep(e);
             }),
             OnDone = e => Post(() => HandleDone(e)),
@@ -642,13 +646,7 @@ public partial class ChatViewModel : ObservableObject
             // The stream client swallows its own cancellation and returns, and a dropped stream
             // returns too: either way a bubble still streaming here gets no done, card or error.
             // Queued behind the turn's callbacks, so one that finished is left as it is.
-            Post(() =>
-            {
-                StopReply(reply);
-                // Left mid-answer and now back on that chat: the stored answer is the one to show.
-                if (_detachedReplies.Remove(reply) && ActiveSessionId == turnSession && !IsLoading && !IsEphemeral)
-                    _ = LoadSessionAsync(turnSession);
-            });
+            Post(() => StopReply(reply));
         }
         catch (ApiException ex) when (ex.StatusCode == 429)
         {
@@ -667,7 +665,8 @@ public partial class ChatViewModel : ObservableObject
         }
         finally
         {
-            Post(() => _detachedReplies.Remove(reply)); // cancelled or failed: nothing to reload
+            // Off screen and over without an approval waiting: its chat reloads it from the store.
+            Post(() => { if (ReferenceEquals(_detachedReply, reply) && reply.PendingConfirmations.Count == 0) ForgetDetached(); });
             // A turn that was sent over must not clear the loading state of the one replacing it.
             Post(() => { if (ReferenceEquals(_abort, mine)) IsLoading = false; });
         }
@@ -721,9 +720,14 @@ public partial class ChatViewModel : ObservableObject
 
     private void HandleConfirmationRequired(SseConfirmationRequiredEvent e)
     {
-        foreach (var confirmation in e.PendingConfirmations)
+        // Its chat was left: the card waits on the reply, and ReattachReply shows it on return.
+        var offScreen = _streamingMessage is not null && ReferenceEquals(_streamingMessage, _detachedReply);
+        if (!offScreen)
         {
-            PendingConfirmations.Add(confirmation);
+            foreach (var confirmation in e.PendingConfirmations)
+            {
+                PendingConfirmations.Add(confirmation);
+            }
         }
         if (_streamingMessage is not null)
         {
@@ -742,8 +746,27 @@ public partial class ChatViewModel : ObservableObject
             _streamingMessage.Provider = e.Provider;
             var finished = _streamingMessage;
             _streamingMessage = null;
-            MessageCompleted?.Invoke(finished);
+            if (!offScreen) MessageCompleted?.Invoke(finished); // the prompt is spoken through it
         }
+    }
+
+    private void ForgetDetached()
+    {
+        _detachedReply = null;
+        _detachedSession = null;
+    }
+
+    /// <summary>Called once a chat's history is on screen: a reply left there mid-answer or waiting
+    /// for an approval goes back at the end (an answer isn't stored until it ends, an approval
+    /// prompt never is), with its card, and a running one streams on in view.</summary>
+    private void ReattachReply(string sessionId)
+    {
+        if (_detachedReply is not { } reply || _detachedSession != sessionId) return;
+        ForgetDetached();
+        if (!reply.IsStreaming && reply.PendingConfirmations.Count == 0) return; // ended: the store has it
+        Messages.Add(reply);
+        foreach (var confirmation in reply.PendingConfirmations) PendingConfirmations.Add(confirmation);
+        if (ReferenceEquals(_streamingMessage, reply)) IsLoading = true;
     }
 
     private void HandleDone(SseDoneEvent e)
@@ -775,7 +798,9 @@ public partial class ChatViewModel : ObservableObject
         }
         var finished = _streamingMessage;
         _streamingMessage = null;
-        MessageCompleted?.Invoke(finished);
+        // Finished off screen: nothing to speak or open; its chat loads the stored answer.
+        if (ReferenceEquals(_detachedReply, finished)) ForgetDetached();
+        else MessageCompleted?.Invoke(finished);
     }
 
     /// <summary>Asks for the reply's second take (PLAN 4.13 #8) every 2 s for up to 2 minutes; most
