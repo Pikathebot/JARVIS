@@ -275,3 +275,36 @@ def test_reindex_edit_delete_and_rescan_leave_no_stale_chunks(rag_hybrid_env):
     assert _fts_rows(session_factory, pid) == [] and points() == 0
     with session_factory() as s:
         assert s.exec(select(Document).where(Document.project_id == pid)).all() == []
+
+
+def test_rescan_drops_files_left_behind_when_the_workspace_folder_moves(rag_hybrid_env):
+    """The files still exist, but they aren't in the workspace any more: the Default Workspace pointed
+    at backend/ and kept 318 of Jarvis's own source files after its folder was fixed (2026-11-08)."""
+    session_factory, tmp_path = rag_hybrid_env
+    pid = "proj_moved"
+    old_dir, new_dir = tmp_path / "old", tmp_path / "new"
+    old_dir.mkdir()
+    new_dir.mkdir()
+    (old_dir / "jarvis_source.py").write_text("def old_folder_only():\n    return 1\n", encoding="utf-8")
+    (new_dir / "notes.md").write_text("# Notes\nThe new folder's own text.\n", encoding="utf-8")
+    with session_factory() as session:
+        session.add(Project(id=pid, name="Moved", workspace_path=str(old_dir)))
+        session.commit()
+
+    emb = EmbeddingService(device="cpu", embedding_dim=64)
+    vectors = VectorStoreService(workspace_root=tmp_path, embedding_service=emb)
+    keywords = KeywordSearchService(session_factory=session_factory)
+    indexer = ProjectIndexer(session_factory=session_factory, embedding_service=emb,
+                             vector_store=vectors, keyword_store=keywords)
+    indexer.index_project(pid)
+
+    with session_factory() as session:
+        session.get(Project, pid).workspace_path = str(new_dir)
+        session.commit()
+    indexer.index_project(pid)
+
+    paths = [p for p, _ in _fts_rows(session_factory, pid)]
+    assert paths and all("notes.md" in p for p in paths)
+    with session_factory() as s:
+        names = [d.file_name for d in s.exec(select(Document).where(Document.project_id == pid)).all()]
+    assert names == ["notes.md"]

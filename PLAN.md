@@ -2612,6 +2612,10 @@ workspace keeps its information.** Traced in code + the live DB:
    Context popover.
 5. Clean-up: the test projects/folders in the live data, the Default Workspace pointing at `backend/`, the wrong
    `workspaces.py` docstring, the unused `knowledge/ artifacts/ memory/` subfolders.
+   **DONE 2026-11-08:** test projects already gone; docstring + subfolders for new projects were in 9bc4631; the
+   Prompt Enhancer's three empty leftovers removed. Default Workspace (`'.'` = `backend/`, 318 Jarvis source files
+   / 4,103 chunks indexed) gets its own folder by Alembic 010; a full index pass now also drops files that still
+   exist but are no longer in the workspace (folder changed), so its next Reindex clears them. Unverified on device.
 
 ### 4.19 Remote control: Jarvis from the phone -- DONE 2026-10-21 (device-verified; moved to `docs/MILESTONES.md`)
 
@@ -3355,33 +3359,12 @@ implementing either from this note.
 overhaul is not small (needs a design pass); phase 5 clean-up pieces, the embedder thread cap and the Add files
 button are candidates.
 
-### 4.35 The right panel becomes the artifact panel -- DECIDED 2026-11-07 (with the user), NOT BUILT
+### 4.35 The right panel becomes the artifact panel -- DONE 2026-11-08 (device-verified; moved to `docs/MILESTONES.md`)
 
-Decided in a question-and-answer pass (supersedes the "Context tab?" question in 4.23 and item 4 of 4.18):
-- **Purpose:** artifacts only, done well. Files, instructions and memories stay on the project page; the context
-  meter stays in the toolbar. No Context or Files tab.
-- **Opening:** opens by itself when an artifact is made; stays shut when there is nothing to show; can be pinned open.
-- **Look:** a reading surface like the transcript (not a glass slab); glass stays on chrome.
-- **Viewing:** rendered preview (markdown like the chat, code with syntax colours, plain text as is); version history
-  switcher; raw/source toggle; diff against the previous version.
-- **Actions:** Copy, Save as file, Open in default app, Ask Jarvis to edit it (prefills the composer).
-- **Size:** resizable by dragging its edge, width remembered between launches.
-- **Backend:** nothing new needed -- `GET /artifacts/{id}/versions`, `.../versions/{n}` and `POST .../restore/{n}`
-  exist. The diff is computed in the client (line diff). Restore is not on the action list; ask before adding it.
-- Next: spec it in the Design System artifact (AppLayout inspector + a new ArtifactPanel card), then build.
-- **2026-11-08, from the first device test (build+test verified, unverified on device):**
-  (1) Launch crashed: `InitPresence` hooked `_appWindow.Changed` before `_appWindow` was set; moved after it.
-  (2) Leaving a chat mid-answer (New chat, another chat) cancelled the turn and lost the reply. Now the turn keeps
-  running in the background, is stored, and the chat reloads when it ends if it is on screen again; a new message or
-  Stop still cancels. Gap: a background turn that stops for an approval shows no card on return (`shortcut:` note).
-  (3) Freeform had no artifact tools: asked for one, the model used write_file (`~/pomodoro.md`) and said "saved as
-  an artifact". Freeform now gets create/patch/read_artifact (the user's call; update_artifact stays workspace-only,
-  +2,600 chars of head), its artifacts have no project and belong to the chat, Freeform can't reach a workspace's
-  by ID, and the panel lists by chat in Freeform. Ephemeral Freeform can't store one (no session row: the tool
-  returns an error). The false "saved as an artifact" claim went with it (the tools exist now).
-  (4) Old artifacts showed: the panel kept the last chat's list after a switch and listed whole projects; it now
-  lists only the open chat's own and reloads on every switch. 4 orphans of deleted chats (Aug-Sep tests) deleted.
-  (5) Coming back to a chat left mid-answer showed nothing until the answer was stored, and an approval it stopped
-  for never came back. The reply now keeps updating off screen and goes back into its chat on return, still
-  streaming or with its card. **(1)-(5) device-checked 2026-11-08 ("everything works good").**
-  Left: deleting a chat still orphans its artifacts (FK SET NULL) -- invisible now, but they pile up.
+Artifacts-only panel (rendered/source/changes, versions, Copy/Save/Open/Ask to edit, resizable, pin), Freeform
+artifacts, the open chat's own list, and turns that survive leaving a chat (reattached, card and all). The full
+record is in `docs/MILESTONES.md`. Still open:
+- The pin (built 2026-11-08 after the device check): **unverified on device**.
+- Deleting a chat leaves its artifacts in the DB with no chat (FK `ON DELETE SET NULL`): invisible now, but they
+  pile up. Delete them with the chat?
+- Approvals still expire after 90 s: a card brought back later than that is refused when approved.

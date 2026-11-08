@@ -389,10 +389,12 @@ class ProjectIndexer:
             if progress:
                 progress(done, len(files))
 
-        # Files deleted or moved outside Jarvis since the last pass are still in the index.
+        # What this pass didn't find is still in the index: files deleted or moved outside Jarvis, and
+        # files that still exist but are no longer in the workspace (its folder was changed).
+        scanned = {str(f) for f in files}
         with self._get_session() as session:
             docs = session.exec(select(Document).where(Document.project_id == project_id)).all()
-            vanished = [Path(d.file_path) for d in docs if not Path(d.file_path).exists()]
+            vanished = [Path(d.file_path) for d in docs if d.file_path not in scanned]
         for path in vanished:
             self.remove_file(path, project_id)
 

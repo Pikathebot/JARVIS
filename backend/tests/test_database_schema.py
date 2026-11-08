@@ -116,6 +116,8 @@ def test_alembic_migration_on_fresh_db(tmp_path):
         default_proj = projects[0]
         assert default_proj.id == "default-workspace"
         assert default_proj.name == "Default Workspace"
+        # 010: its own folder, not '.' (= backend/, so it indexed Jarvis's source)
+        assert default_proj.workspace_path.replace("\\", "/").endswith("projects/default-workspace")
 
         # Verify creating records across models
         test_session = DBSession(session_id="sess_migration_test", title="Migration Test")
