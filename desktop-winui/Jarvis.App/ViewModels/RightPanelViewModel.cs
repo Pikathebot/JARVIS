@@ -63,9 +63,11 @@ public partial class RightPanelViewModel : ObservableObject
     {
         try
         {
-            var artifacts = await _api.FetchArtifactsAsync(SessionId, ProjectId).ConfigureAwait(false);
+            var forSession = SessionId;
+            var artifacts = await _api.FetchArtifactsAsync(forSession, ProjectId).ConfigureAwait(false);
             _dispatcher.TryEnqueue(async () =>
             {
+                if (SessionId != forSession) return; // switched chats meanwhile: the newer fetch fills it
                 Artifacts.Clear();
                 foreach (var artifact in artifacts.OrderByDescending(a => a.UpdatedAt, StringComparer.Ordinal)) Artifacts.Add(artifact);
 

@@ -238,7 +238,12 @@ public sealed partial class MainWindow : Window
         ChatViewModel.EpisodesChanged += () => DispatcherQueue.TryEnqueue(RebuildSessionGroups);
         ChatViewModel.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName == nameof(ViewModels.ChatViewModel.ActiveSessionId)) DispatcherQueue.TryEnqueue(UpdateSessionHighlight);
+            if (args.PropertyName == nameof(ViewModels.ChatViewModel.ActiveSessionId))
+            {
+                DispatcherQueue.TryEnqueue(UpdateSessionHighlight);
+                // Another chat: the panel's list was the last chat's, which read as old artifacts.
+                DispatcherQueue.TryEnqueue(() => _ = RefreshArtifactPanelAsync());
+            }
             if (args.PropertyName is nameof(ViewModels.ChatViewModel.ActiveSessionId) or nameof(ViewModels.ChatViewModel.IsEphemeral)
                 or nameof(ViewModels.ChatViewModel.NewTopicPending))
             {
@@ -778,11 +783,12 @@ public sealed partial class MainWindow : Window
         await RefreshArtifactPanelAsync();
     }
 
-    /// <summary>A workspace lists its project's artifacts; Freeform has no project, so it lists the
-    /// chat's own (with neither set, the backend would list every artifact there is).</summary>
+    /// <summary>The panel shows the open chat's own artifacts, in both spaces. Listing a whole project
+    /// brought back every earlier chat's, and with no filter at all the backend lists everything,
+    /// orphans of deleted chats included (2026-11-08).</summary>
     private Task RefreshArtifactPanelAsync()
     {
-        RightPanelViewModel.SessionId = ChatViewModel.Space == ChatSpace.Freeform ? ChatViewModel.ActiveSessionId : null;
+        RightPanelViewModel.SessionId = ChatViewModel.ActiveSessionId;
         return RightPanelViewModel.RefreshArtifactsAsync();
     }
 
