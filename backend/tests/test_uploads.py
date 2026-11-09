@@ -94,6 +94,34 @@ def test_upload_allowed_file_success(upload_test_env):
     assert p_files[0]["name"] == "script.py"
 
 
+def test_project_files_list_a_picked_folder_with_its_index_state(upload_test_env, tmp_path):
+    from app.database.models import Document
+
+    client, _ws, engine = upload_test_env
+    folder = tmp_path / "picked"
+    (folder / "src").mkdir(parents=True)
+    (folder / ".jarvis" / "attachments").mkdir(parents=True)
+    (folder / "notes.md").write_text("hi")
+    (folder / "draft.txt").write_text("not yet")
+    (folder / "photo.png").write_bytes(b"\x89PNG")
+    (folder / "src" / "a.py").write_text("x = 1")
+    (folder / "src" / "b.py").write_text("y = 2")
+    with Session(engine) as db:
+        db.add(Project(id="p1", name="Picked", workspace_path=str(folder)))
+        db.commit()
+        for f in (folder / "notes.md", folder / "src" / "a.py"):
+            db.add(Document(project_id="p1", file_path=str(f.resolve()), file_name=f.name))
+        db.commit()
+
+    items = {i["name"]: i for i in client.get("/api/projects/p1/files").json()}
+
+    assert set(items) == {"src", "notes.md", "draft.txt", "photo.png"}  # the folder itself, .jarvis hidden
+    assert items["notes.md"]["indexed"] == 1
+    assert items["draft.txt"]["indexed"] == 0 and items["draft.txt"]["indexable"]
+    assert not items["photo.png"]["indexable"]
+    assert items["src"]["is_dir"] and items["src"]["indexed"] == 1
+
+
 def test_upload_extension_whitelist_rejection(upload_test_env):
     client, *_ = upload_test_env
 

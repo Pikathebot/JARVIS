@@ -105,6 +105,10 @@ class ProjectFileItem(BaseModel):
     size_bytes: int
     is_dir: bool
     updated_at: Optional[float] = None
+    # A file: 1 when it is in the project's index, else 0; a folder: how many files under it are.
+    indexed: int = 0
+    # False for a file the indexer never reads (images, PDFs...), so "not indexed" is not a fault.
+    indexable: bool = True
 
 
 # ==========================================
@@ -607,22 +611,46 @@ def list_project_files(
     project_id: str,
     db: Session = Depends(get_session),
 ) -> list[ProjectFileItem]:
-    target_dir = get_target_files_dir(project_id, db)
+    """The top level of the project's folder (a picked folder itself; a Jarvis-kept project's
+    files/), each entry with how much of it is in the project's index."""
+    from app.database.models import Document
+    from app.rag.indexer import SUPPORTED_EXTENSIONS
+    from app.workspaces import is_external, jarvis_project_dir
+
+    proj = db.get(Project, project_id)
+    if proj is not None and is_external(proj.workspace_path, project_id):
+        target_dir = Path(proj.workspace_path).resolve()
+    else:
+        target_dir = jarvis_project_dir(project_id) / "files"
     items: list[ProjectFileItem] = []
 
     if not target_dir.exists() or not target_dir.is_dir():
         return items
 
+    indexed_paths = [
+        p.lower() for p in db.exec(select(Document.file_path).where(Document.project_id == project_id)).all()
+    ]
     try:
         for entry in os.scandir(target_dir):
+            if entry.name.startswith("."):
+                continue  # .jarvis (uploads, backups, PROJECT.md) and other hidden folders
             stat = entry.stat()
+            resolved = str(Path(entry.path).resolve()).lower()  # Windows paths compare case-blind
+            is_dir = entry.is_dir()
+            if is_dir:
+                prefix = resolved.rstrip("\\/") + os.sep
+                indexed = sum(1 for p in indexed_paths if p.startswith(prefix))
+            else:
+                indexed = 1 if resolved in indexed_paths else 0
             items.append(
                 ProjectFileItem(
                     name=entry.name,
                     path=entry.path,
                     size_bytes=stat.st_size if entry.is_file() else 0,
-                    is_dir=entry.is_dir(),
+                    is_dir=is_dir,
                     updated_at=stat.st_mtime,
+                    indexed=indexed,
+                    indexable=is_dir or Path(entry.name).suffix.lower() in SUPPORTED_EXTENSIONS,
                 )
             )
     except Exception as e:

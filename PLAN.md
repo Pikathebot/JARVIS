@@ -2598,8 +2598,25 @@ workspace keeps its information.** Traced in code + the live DB:
    the other. (3) The user wants what was retrieved shown in the chat each turn: a "Searched project files: N
    passages" step row at the top of the reply (live only, not stored in history). (4) **The user wants the right
    panel's frontend and workings overhauled** (it is now Artifacts only: list + raw text view) -- not started; needs
-   a design pass first. **Open:** Files has no per-file index state and no Add files; phase 5 clean-up (left: the Default
-   Workspace still points at `backend/` -- needs a decision on where it should live, plus a migration).
+   a design pass first. **Files: per-file index state + Add files BUILT 2026-11-08 (build + test verified, not seen on
+   device).** Found while building: for a folder project the Files list showed `.jarvis/attachments` (uploads), not the
+   folder -- `GET /api/projects/{id}/files` now lists the picked folder's top level (`.jarvis` and other dot-entries
+   hidden), or a Jarvis-kept project's `files/`, and each entry carries `indexed` (file 0/1, folder = indexed files
+   under it, matched against `documents.file_path`) and `indexable` (the indexer's extensions). Rows show a check
+   (`status-success`) or clock (`label-tertiary`) on readable files, "n indexed" on folders. **Add files** (GlassButton
+   in the Files header, Jarvis-kept projects only) picks several files, uploads each through `/api/upload` with the
+   project id (copied into `files/`, indexed), reloads the list, and names refused files. No "failed" state: the index
+   keeps no per-file failure. Test: `test_project_files_list_a_picked_folder_with_its_index_state`. Design system v53.
+   **Device report 2026-11-08 (user) -- TO FIX NEXT SESSION, uncommitted work above:** (a) **Open folder does not
+   work.** Suspect: `OpenFolder_Click` uses `Launcher.LaunchFolderPathAsync(path)`, which wants a normalised backslash
+   path (stored paths can be `D:/scripting`-style) and may fail silently in the packaged app; Settings -> Logs' Open
+   folder (works) starts `explorer.exe "<folder>"` -- use that. Check `jarvis-app-crash.log`/`App.Log` for the
+   exception. (b) **Add files is not showing.** Suspects: `IsKeptByJarvis` tests for a literal `\workspace\projects\`,
+   but Alembic 010 set the Default Workspace to `<settings.workspace_path>/projects/default-workspace`, which may be
+   relative or forward-slashed and miss the match (then it also reads as a folder project: Open folder shows, Add files
+   hides); or the project tested was a folder project (hidden by design); or the app ran a stale build. Better: let
+   the backend say it (`is_external` in the project JSON) instead of the client guessing from the path. Ask the user
+   which project they opened.
    **Small-items batch (2026-11-07, build+test verified, not seen on device):** the embedder now defaults to 8 threads
    (`RAG_EMBEDDING_THREADS`, 0 = all cores); after a backend restart the index line shows the stored index ("N files
    indexed · HH:mm") from the documents table instead of the generic hint; new projects get only `files/` and
@@ -3360,7 +3377,7 @@ implementing either from this note.
 
 **Next after these notes (user's order):** go through the open items and find which ones are small -- right-panel
 overhaul is not small (needs a design pass). As of 2026-11-08 the embedder thread cap (9bc4631) and phase 5 clean-up
-(62dc17f) are done; the small items left are Project Files' **Add files** and per-file index state (4.18). Then the
+(62dc17f) are done, and Project Files' Add files + per-file index state was built 11-08 (4.18). Then the
 big steps in the agreed order (top of §4): reliability leftovers, the Ornith fine-tune (parked 11-07, 4.13 #10).
 
 ### 4.35 The right panel becomes the artifact panel -- DONE 2026-11-08 (device-verified; moved to `docs/MILESTONES.md`)

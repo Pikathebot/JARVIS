@@ -22,7 +22,13 @@ public sealed partial class ProjectPage : UserControl
     private ProjectState? _state;
     private bool _stateBusy;
 
-    public void Initialize(JarvisApiClient api) => _api = api;
+    private nint _hwnd;
+
+    public void Initialize(JarvisApiClient api, nint hwnd)
+    {
+        _api = api;
+        _hwnd = hwnd;
+    }
 
     /// <summary>Set by the host: opens a chat from the Chats list, and starts a new one.</summary>
     public Func<Session, Task>? OpenSession { get; set; }
@@ -223,11 +229,18 @@ public sealed partial class ProjectPage : UserControl
             Grid.SetColumn(name, 1);
             grid.Children.Add(Icon(file.IsDir ? "" : "", "LabelSecondary"));
             grid.Children.Add(name);
-            if (!file.IsDir)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+            var detail = Label(file.IsDir ? (file.Indexed > 0 ? $"{file.Indexed} indexed" : "") : FileSize(file.SizeBytes),
+                               "DataText", "LabelSecondary");
+            Grid.SetColumn(detail, 2);
+            grid.Children.Add(detail);
+            if (!file.IsDir && file.Indexable)
             {
-                var size = Label(FileSize(file.SizeBytes), "DataText", "LabelSecondary");
-                Grid.SetColumn(size, 2);
-                grid.Children.Add(size);
+                // Indexed = status-success check; not yet = label-tertiary clock (the next Reindex reads it).
+                var state = Icon(file.Indexed > 0 ? "" : "", file.Indexed > 0 ? "StatusSuccess" : "LabelTertiary", 14);
+                ToolTipService.SetToolTip(state, file.Indexed > 0 ? "Indexed" : "Not indexed yet");
+                Grid.SetColumn(state, 3);
+                grid.Children.Add(state);
             }
             FilesList.Children.Add(RowShell(grid, i == 0));
         }
@@ -425,6 +438,11 @@ public sealed partial class ProjectPage : UserControl
         var kept = IsKeptByJarvis(project.WorkspacePath);
         FolderText.Text = kept ? "Kept by Jarvis" : project.WorkspacePath;
         OpenFolderLink.Visibility = kept || string.IsNullOrWhiteSpace(project.WorkspacePath) ? Visibility.Collapsed : Visibility.Visible;
+        // A folder project reads its own folder; only a Jarvis-kept one takes copies.
+        AddFilesButton.Visibility = kept ? Visibility.Visible : Visibility.Collapsed;
+        FilesFootnote.Text = kept
+            ? "Added files are copied into the project and indexed so Jarvis can search them."
+            : "The top level of the project's folder, indexed so Jarvis can search it. Your folder is only read, never changed.";
         ShowIndexStatus(new ProjectIndexStatus());
         ShowInstructions();
         _ = ResumeIndexStatusAsync(project);
@@ -495,6 +513,41 @@ public sealed partial class ProjectPage : UserControl
             _busy = false;
             SaveInstructionsButton.IsEnabled = true;
         }
+    }
+
+    private async void AddFiles_Click(object sender, RoutedEventArgs e)
+    {
+        if (_api is null || _project is not { } project) return;
+        var picker = new global::Windows.Storage.Pickers.FileOpenPicker();
+        picker.FileTypeFilter.Add("*"); // the backend refuses types it doesn't take, with the reason
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, _hwnd);
+        var picked = await picker.PickMultipleFilesAsync();
+        if (picked is null || picked.Count == 0) return;
+
+        AddFilesButton.IsEnabled = false;
+        var failed = new List<string>();
+        try
+        {
+            foreach (var file in picked)
+            {
+                try
+                {
+                    await _api.UploadAttachmentAsync(file.Path, projectId: project.Id); // copied into files/ and indexed
+                }
+                catch (Exception ex)
+                {
+                    App.Log($"adding {file.Name} to the project failed: {ex.GetType().Name}: {ex.Message}");
+                    failed.Add($"{file.Name}: {ex.Message}");
+                }
+            }
+        }
+        finally
+        {
+            AddFilesButton.IsEnabled = true;
+        }
+        if (_project?.Id != project.Id) return;
+        await LoadFilesAsync(project);
+        if (failed.Count > 0) FilesList.Children.Insert(0, Note("Not added: " + string.Join("; ", failed)));
     }
 
     private string? _pollingIndexFor;

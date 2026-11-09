@@ -166,6 +166,12 @@ public sealed class ProjectFile
 
     [JsonPropertyName("updated_at")]
     public double? UpdatedAt { get; set; }
+
+    /// <summary>A file: 1 when it is in the project's index; a folder: how many files under it are.</summary>
+    public int Indexed { get; set; }
+
+    /// <summary>False for a file the indexer never reads (images, PDFs...).</summary>
+    public bool Indexable { get; set; } = true;
 }
 
 public sealed class MemoryItem

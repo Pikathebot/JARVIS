@@ -168,7 +168,7 @@ public sealed partial class MainWindow : Window
             }
         };
 
-        ProjectPageView.Initialize(_api);
+        ProjectPageView.Initialize(_api, WinRT.Interop.WindowNative.GetWindowHandle(this));
 
         ArtifactPanelView.Attach(RightPanelViewModel, WinRT.Interop.WindowNative.GetWindowHandle(this));
         ArtifactPanelView.CloseRequested += () => { if (RightPanelViewModel.IsOpen) RightPanelViewModel.Toggle(); };
