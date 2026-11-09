@@ -4,7 +4,7 @@ Image captioner sidecar: a second, CPU-only llama-server that turns images into 
 The main model can only *see* when it has a projector loaded (``--mmproj``). Everything else
 -- a text-only GGUF on the fast slot, a Heavy Mode turn on OpenRouter, a launch that had to
 drop its projector for VRAM -- gets images as file paths, which is to say not at all. This
-sidecar runs a small vision model (SmolVLM-500M by default) on the CPU, so it never competes
+sidecar runs a small vision model (Qwen3-VL-2B Q4_K_M by default) on the CPU, so it never competes
 with the chat model for the 8 GB card, and produces a description that goes on the turn as
 attachment text the way a PDF's contents would.
 

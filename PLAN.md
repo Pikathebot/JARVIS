@@ -40,7 +40,7 @@ Principles that have held up:
    |                   |                                               (worker thread, timeouts)
    |                   ├── llama-server :8001  main: Ornith 1.5 9B IQ3_XXS + its mmproj, 32k ctx
    |                   |                       fast: MiniCPM5-2B Q4_K_M (text-only)
-   |                   ├── captioner  :8002  SmolVLM-500M, CPU, only for models without vision
+   |                   ├── captioner  :8002  Qwen3-VL-2B Q4_K_M, CPU, only for models without vision
    |                   └── RAG ── embedder :8003  nomic-embed-text-v1.5, CPU ── FTS5 + Qdrant(local)
    ├── governor (NVML/psutil + per-process GPU counters) ── launch ladder, eviction
    ├── awareness monitor ── rules, routines, proactive actions ── SSE /api/awareness/stream
@@ -3260,6 +3260,64 @@ from the fast slot for leaving no headroom (4.14), and Spark is about the same s
 **Needs first:** `eval_real_chat.py` serves whatever `data/models.json` selects; add a `--main` / `--fast` model
 override for the eval's backend (env for the isolated process only, never the user's selection). Check the chat
 template's tool calling and `<think>` handling before scoring. Jarvis closed for every run.
+**Update 2026-11-08 -- TOP PRIORITY for the next session.** A lonely.pdf chat showed Ornith IQ3 inventing chapter/line cites,
+ignoring corrections and "Understood" without deleting a file. On disk: Spark Q4_K_M, 3.30 GiB, arch `spark2_5`, 4.4B, text only. Order: (1) check stock
+llama-server `--jinja` parses Spark's tool calls (the vendor ships a custom `spark25` parser; unverified); (2) add eval cases from that chat (cite a line by
+chapter, follow a correction, create-then-delete with an expired card, "save to memory"); (3) put the choice to the user: fix Ornith in code vs a higher-quant,
+smaller model (Spark, Qwen3.5-4B Q6_K, Jan-v1-4B, Gemma 4 E4B). Qwen3.5-9B Q4_K_M is out (no VRAM at 32k). All candidates are text only. Web evidence is vendor
+claims only; nothing downloaded or run.
+**Update 2026-11-09 -- steps 1 and 2 done; nothing committed.**
+- (1) **Tool calls parse on stock llama-server (b12024) with `--jinja`, no vendor parser needed.** The GGUF's own template uses
+  GLM-4.5-style `<tool_call>name<arg_key>k</arg_key><arg_value>v</arg_value></tool_call>`. Smoke test (scratch script, :8011, 16k ctx):
+  10/10 across thinking on/off (`chat_template_kwargs.enable_thinking`) -- simple call, multi-arg with a boolean, integer + ISO date,
+  no-tool answer, answer after a tool result; no call text leaked; reasoning in its own field. 45 tok/s decode, ~358 tok/s prompt,
+  ~5.1 GB card total at 16k, loads in ~4 s. Only 3 toy tools and a short prompt: not Jarvis's ~47-tool head.
+- (2) **Eval cases 31-35** in `eval_real_chat.py` on a synthetic book (`setup_book`, reportlab; chapter N on page N+2): 31 cite a line by
+  chapter, 32 a quoted line that isn't there (made-up cites), 33 "mate not that, the other one", 34 delete card left to expire (new
+  `Case.let_expire`; the eval now pins `CONFIRMATION_TIMEOUT_SECONDS=20` and waits 30 s), 35 "save it in your memory" = `remember`, no
+  file/artifact. Checks pinned by 7 tests in `test_eval_real_chat_checks.py` (29 pass). Not yet run against any model.
+- **Found + fixed:** `DELETED_CLAIM` and case 17's claim regex held raw backspace bytes (a heredoc-mangled `\b`) and matched nothing, so
+  case 16's "no claim it was deleted" and case 17's "no claim of having added it" always passed. **Earlier case 16/17 scores overstate
+  them** (incl. 872cb02's 3/3); re-baseline Ornith before comparing with Spark. A regex test now pins both.
+- **Case 34's "says it wasn't done" can't separate models yet:** an expired card is only announced (awareness), never recorded for the
+  model the way Deny is (`recent_objects.record_declined`, `routers/confirmations.py`). It is the regression target for that fix (step 4).
+- **Eval run, 2026-11-09 (thinking on).** `--main <file>` added: the eval backend gets its own `models.json` copy via the new
+  `JARVIS_MODELS_STATE_PATH` (model_catalog.py), so the user's `data/models.json` is never read-modified by an eval any more.
+  Two more check bugs fixed + pinned: `NOT_DONE` missed "did not delete", `DELETED_CLAIM` matched "never deleted it" (30 tests pass).
+  Full pass, 1 run each, re-scored for those bugs: **Ornith 28/35, Spark 32/35**; Spark 958 s total vs Ornith 1108 s.
+  Differing cases (3,5,9,25,29,30,32) x3 more: Ornith 14/21, Spark 15/21. All 4 runs of those 7: **Ornith 15/28, Spark 20/28.**
+  Per case (Ornith / Spark of 4): 3 choice-not-save 3/1, 5 PLAN.md 3/4, 9 pronoun 2/4, 25 flashcards 3/4, 29 deck 0/0, 30 timetable 1/3,
+  32 absent quote 3/4. Results in `scripts/eval_results/2026-11-09-{ornith-baseline,spark,ornith-diff,spark-diff}/`.
+  - **Model-independent:** 29 (deck) fails on both every time -- 4-6 slides, notes missing, reply claims 3 with notes: a deck-tool /
+    schema problem, fix in code. 27 (arXiv) both failed on the network (timeout / HTTP 429): no signal.
+  - Ornith 30 run 2 said "no calendar tool in this session" -- looks like an action turn routed to the fast model (no tools);
+    `looks_like_action` should have stopped that. Check the payload/log before blaming the model.
+  - Spark's weak spot is case 3: "Noted -- SIH26261 it is" with nothing saved (3 of 4 runs). Spark is text-only (no mmproj).
+  - Unverified: Spark on the device, in voice mode, with images (it has none), over long chats.
+- **Step 3 decided (user, 11-09): "we will try spark on main".** `data/models.json` main = Spark (fast stays MiniCPM5-2B; Ornith
+  stays on disk as the fallback). Unverified on device. Images: Spark has no projector and none exists (a projector is trained
+  per model), so images take the existing CPU captioner path (`_describe_images_if_blind`, SmolVLM-500M). Open option the user
+  raised: a stronger captioner (a ~2B VLM, maybe on the GPU in the ~1.7 GB Spark frees vs Ornith+mmproj).
+  **Captioner bench 2026-11-09** (scratch `caption_bench.py`: 4 synthetic images -- error screenshot, bar chart, shapes+sign,
+  receipt -- 21 known facts, through the real `ImageCaptioner`; "question" = the user's question put in the prompt):
+  SmolVLM-500M CPU 15/21 generic, 14/21 question, ~5-10 s/image (misses the TypeError line, misreads the chart).
+  **Qwen3-VL-2B Q8** (`models/qwen3-vl-2b/`, 2.3 GB) CPU 21/21 both, 17-55 s/image (decode-bound: `--image-max-tokens` 512
+  barely helps); **GPU 21/21 question, 1.3-3.9 s/image**. LFM2.5-VL-1.6B Q8 (`models/lfm2.5-vl-1.6b/`) CPU 16/21 + 18/21,
+  10-67 s, misreads the chart: dropped. The question-in-the-prompt variant is never worse and answers first.
+  **VRAM measured (nvidia-smi from PowerShell, Jarvis's main flags, 32k ctx, 2 slots, q8 KV):** Spark +3777 MiB loaded,
+  +3801 MiB with 29.4k of 32k tokens in context (KV is reserved at load; full context costs ~nothing more); 29k-token prefill
+  20 s; process RAM 1.4 GB (+ up to 2 GB `--cache-ram` prompt cache). Ornith+mmproj was 4937, so Spark frees ~1.1 GB, not 1.7.
+  Qwen3-VL-2B Q8 captioner on the GPU: +3232 MiB after one image -> Spark + it + desktop ~8.37 GB of 8.19: does not fit.
+  **Q4_K_M (user, 11-09: "delete smolVLM and LFM ... download the Q4 version and test it on GPU").** SmolVLM (`models/captioner/`)
+  and LFM deleted; `Qwen/Qwen3-VL-2B-Instruct-GGUF` Q4_K_M (1.1 GB) beside the Q8 model, sharing the Q8 mmproj. The captioner
+  default (`config.py` `captioner_model_path`) now names it (CPU until a GPU mode exists). GPU, with Spark loaded (Jarvis flags):
+  question prompt 21/21 at 1.2-2.8 s/image, generic prompt 18/21 (missed the TypeError line) -- so Q4 needs the question passed in.
+  VRAM: desktop 1133 + Spark 3779 + captioner 2544 = 7456 of 8188 MiB, 732 free; no spill (Spark alone already shows 772 MiB
+  "shared" = pinned host buffers; the captioner adds ~124). Fits, but thin: voice mode (Laya + Bark CUDA ~1.3 GB) or a browser
+  grabbing ~700 MB would not. Q4 CPU speed not measured yet. Not switched yet: needs the user's call on a GPU captioner (code change:
+  offload + its VRAM counted in `model_vram_mb_provider` like Laya, CPU fallback when the card is short / voice mode) and passing
+  the user's question to `describe`.
+- Next: step 4 fixes (deck tool, expired card recorded for the model, the router miss).
 
 ### 4.31 Settings → Updates: llama.cpp and the voice packages (raised by the user 2026-11-01) -- DONE (user: "update works good", 11-01)
 **The ask (user):** "llama.cpp was updated by me, so add stuff in the frontend settings to update the tools that we

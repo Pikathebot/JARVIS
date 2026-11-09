@@ -67,7 +67,7 @@ class Settings(BaseSettings):
     # started on the first image, stopped after captioner_idle_seconds without one.
     captioner_enabled: bool = Field(default=True, alias="CAPTIONER_ENABLED")
     captioner_model_path: str = Field(
-        default="models/captioner/SmolVLM-500M-Instruct-Q8_0.gguf", alias="CAPTIONER_MODEL_PATH"
+        default="models/qwen3-vl-2b/Qwen3VL-2B-Instruct-Q4_K_M.gguf", alias="CAPTIONER_MODEL_PATH"
     )
     captioner_port: int = Field(default=8002, alias="CAPTIONER_PORT")
     captioner_idle_seconds: float = Field(default=300.0, alias="CAPTIONER_IDLE_SECONDS")
