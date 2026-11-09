@@ -26,6 +26,7 @@ Two discovery rules worth stating, because they encode a preference rather than 
 
 import json
 import logging
+import os
 import re
 from dataclasses import dataclass, asdict
 from pathlib import Path
@@ -37,7 +38,8 @@ logger = logging.getLogger("jarvis.agent.model_catalog")
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 DEFAULT_MODELS_DIR = REPO_ROOT / "models"
-DEFAULT_STATE_PATH = REPO_ROOT / "data" / "models.json"
+# JARVIS_MODELS_STATE_PATH: the eval points its isolated backend at its own copy.
+DEFAULT_STATE_PATH = Path(os.environ.get("JARVIS_MODELS_STATE_PATH") or REPO_ROOT / "data" / "models.json")
 
 SLOTS = ("main", "fast")
 
