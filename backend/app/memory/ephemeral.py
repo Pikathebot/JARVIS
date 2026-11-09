@@ -193,6 +193,7 @@ class EphemeralMemoryStore:
         tool_calls: Optional[list] = None,
         is_summary: bool = False,
         reasoning_content: Optional[str] = None,
+        attachment_text: Optional[str] = None,
     ) -> None:
         sess = self._registry.get(session_id)
         if sess is None:
@@ -200,6 +201,8 @@ class EphemeralMemoryStore:
         msg: dict[str, Any] = {"role": role, "content": content or ""}
         if reasoning_content:
             msg["reasoning_content"] = reasoning_content
+        if attachment_text:
+            msg["attachment_text"] = attachment_text
         if name:
             msg["name"] = name
         if tool_calls:

@@ -1451,7 +1451,8 @@ class AgentOrchestrator:
         logger.info("Executing Native tool '%s'", name)
         return await pipeline.run(name, args, native=lambda: execute_tool(name, args, context=tool_ctx))
 
-    async def _describe_images_if_blind(self, attachments: Optional[list[Any]], vision: bool) -> Optional[list[Any]]:
+    async def _describe_images_if_blind(self, attachments: Optional[list[Any]], vision: bool,
+                                        question: str = "") -> Optional[list[Any]]:
         """
         When the serving model cannot see, hand image attachments to the CPU captioner sidecar
         so they arrive as descriptions rather than bare file paths. No-op when the model has a
@@ -1464,19 +1465,48 @@ class AgentOrchestrator:
 
             if not any(is_image_attachment(a) for a in attachments):
                 return attachments
-            return await get_image_captioner().annotate(attachments)
+            return await get_image_captioner().annotate(attachments, question)
         except Exception as exc:
             logger.warning("Image captioning skipped: %s", exc)
             return attachments
 
-    def _tool_message_content(self, name: str, result: str, model: Optional[str]):
-        """A tool result as the model gets it this turn. look_at_screen's screenshot rides on it
-        as an image part when the slot can see; history keeps only the text (see screen.py)."""
-        if name != "look_at_screen":
+    @staticmethod
+    def _image_captions(attachments: Optional[list[Any]]) -> Optional[str]:
+        """This turn's image descriptions, kept with the user's row so a later turn still has them
+        (only the typed text was stored, so "and the last line?" had nothing to go on). Documents are
+        left out: they can be large, and they are indexed for search instead."""
+        from app.agent.captioner import is_image_attachment
+
+        notes = []
+        for att in attachments or []:
+            content = getattr(att, "content", None) or (att.get("content") if isinstance(att, dict) else None)
+            if content and is_image_attachment(att):
+                name = getattr(att, "filename", None) or (att.get("filename") if isinstance(att, dict) else None)
+                notes.append(f"[Attached image: {name or 'image'}]\n{content}")
+        return "\n\n".join(notes) or None
+
+    async def _tool_message_content(self, name: str, result: str, model: Optional[str], question: Optional[str] = None):
+        """A tool result as the model gets it this turn. An image from look_at_screen or read_file
+        rides on it as an image part when the slot can see; a blind slot gets the captioner's
+        description, asked the user's message (see screen.py)."""
+        if name not in ("look_at_screen", "read_file"):
             return result
-        from app.agent.tools.screen import screenshot_tool_content
+        from app.agent.tools.screen import image_marker, screenshot_tool_content
+        path = image_marker(result)
+        if path is None:
+            return result
         slot = "fast" if "fast" in str(model or "").lower() else "main"
-        return screenshot_tool_content(result, self._slot_has_vision(slot, "llama_cpp"))
+        can_see = self._slot_has_vision(slot, "llama_cpp")
+        caption = None
+        if not can_see:
+            try:
+                from app.agent.captioner import get_image_captioner, question_prompt
+                captioner = get_image_captioner()
+                if captioner.available:
+                    caption = await captioner.describe(path, question_prompt(question or ""))
+            except Exception as exc:
+                logger.warning("Captioning a %s image failed: %s", name, exc)
+        return screenshot_tool_content(result, can_see, caption)
 
     def _slot_has_vision(self, slot: str, provider: Optional[str]) -> bool:
         """
@@ -1772,7 +1802,7 @@ class AgentOrchestrator:
         # already does this for Freeform).
         ws_history = None if thread_ctx is not None or self.is_ephemeral else             compaction.workspace_history(self.memory_store, active_session_id)
         vision = self._slot_has_vision("fast" if is_fast else "main", decision.provider)
-        attachments = await self._describe_images_if_blind(attachments, vision)
+        attachments = await self._describe_images_if_blind(attachments, vision, user_message)
         context_pkg = self.context_manager.build_context(
             session_id=active_session_id,
             user_message=user_message,
@@ -1801,7 +1831,8 @@ class AgentOrchestrator:
             }
         }
 
-        self.memory_store.append_message(active_session_id, role="user", content=user_message)
+        self.memory_store.append_message(active_session_id, role="user", content=user_message,
+                                         attachment_text=self._image_captions(attachments))
 
         is_tool_or_coding = bool(combined_tools) or any(
             kw in user_message.lower() for kw in ["code", "file", "func", "def ", "class ", "test", "run", "script", "debug"]
@@ -2404,13 +2435,16 @@ class AgentOrchestrator:
                 if hint:
                     result_str = f"{result_str}\n\n{hint}"
                     metrics.nets.append("result-hint")
+                model_content = await self._tool_message_content(t_name, result_str, model, tool_ctx.get("user_message"))
                 messages.append({
                     "role": "tool",
                     "tool_call_id": t_id,
                     "name": t_name,
-                    "content": self._tool_message_content(t_name, result_str, model)
+                    "content": model_content
                 })
-                self._persist_tool_result(session_id, t_id, t_name, t_args, result_str, reasoning=round_reasoning)
+                # A described image is kept as its description; pixels never go into history.
+                stored = model_content if isinstance(model_content, str) else result_str
+                self._persist_tool_result(session_id, t_id, t_name, t_args, stored, reasoning=round_reasoning)
                 round_reasoning = None
         else:
             logger.warning("Max tool iterations reached (%d); asking '%s' for the answer.", max_iterations, model)

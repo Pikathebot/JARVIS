@@ -264,3 +264,146 @@ def test_text_only_turns_and_cloud_turns_are_not_rerouted(monkeypatch):
     assert d.model == "fast" and f is True
     d, f = o._prefer_seeing_slot(_Decision(provider="openrouter"), True, [{"filename": "a.png", "path": "a.png"}])
     assert d.model == "fast" and f is True
+
+
+# --- PLAN 4.30 (2026-11-09): the user's question goes to the sidecar, and the caption outlives its turn ---
+
+def test_question_prompt_carries_the_question_and_falls_back_without_one():
+    assert mod.question_prompt("  what's the   error? ") .startswith('The user asks about this image: "what\'s the error?"')
+    assert mod.question_prompt("") == mod.DEFAULT_PROMPT
+
+
+@pytest.mark.asyncio
+async def test_annotate_asks_the_sidecar_the_users_question(captioner, image):
+    await captioner.annotate([{"filename": "shot.png", "path": str(image)}], "which line is the error on?")
+
+    prompt = FakeLlamaServer.seen[0]["messages"][0]["content"][0]["text"]
+    assert '"which line is the error on?"' in prompt
+
+
+def test_image_captions_keeps_described_images_only():
+    from app.agent.orchestrator import AgentOrchestrator
+
+    captions = AgentOrchestrator._image_captions([
+        {"filename": "shot.png", "path": "a/shot.png", "content": "Image contents: a red circle."},
+        {"filename": "gone.png", "path": "a/gone.png"},
+        {"filename": "notes.md", "path": "a/notes.md", "content": "a long document"},
+    ])
+    assert captions == "[Attached image: shot.png]\nImage contents: a red circle."
+    assert AgentOrchestrator._image_captions([]) is None
+
+
+def _cm_over(store):
+    from app.memory.context_manager import ContextManager
+    return ContextManager(memory_store=store)
+
+
+@pytest.mark.parametrize("ephemeral", [False, True])
+def test_a_stored_caption_rides_on_its_user_turn_in_a_later_turn(tmp_path, ephemeral):
+    from sqlmodel import SQLModel, Session, create_engine
+    from app.memory.store import MemoryStore
+    from app.memory.ephemeral import EphemeralMemoryStore, EphemeralRegistry
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'm.db'}", connect_args={"check_same_thread": False})
+    SQLModel.metadata.create_all(engine)
+    store = MemoryStore(session_factory=lambda: Session(engine))
+    if ephemeral:
+        store = EphemeralMemoryStore(store, registry=EphemeralRegistry())
+    store.get_or_create_session("s1", chat_mode="FREEFORM")
+    store.append_message("s1", role="user", content="what's the error?",
+                         attachment_text="[Attached image: shot.png]\nTypeError on line 42.")
+    store.append_message("s1", role="assistant", content="A TypeError.")
+
+    rows = store.get_messages("s1")
+    assert rows[0]["content"] == "what's the error?"  # the bubble text is untouched
+
+    pkg = _cm_over(store).build_context(session_id="s1", user_message="and which line?", chat_mode="FREEFORM",
+                                        max_context_tokens=16384)
+    first_user = next(m for m in pkg.messages if m["role"] == "user")
+    assert first_user["content"].startswith("what's the error?")
+    assert "TypeError on line 42." in first_user["content"]
+
+
+# --- PLAN 4.30: GPU mode -- only with room on the card, never in voice mode, counted as Jarvis's own ---
+
+def test_gpu_and_cpu_commands_differ_only_in_offload(captioner):
+    cpu, gpu = captioner._build_command(False), captioner._build_command(True)
+    assert cpu[cpu.index("--n-gpu-layers") + 1] == "0" and "--no-mmproj-offload" in cpu
+    assert gpu[gpu.index("--n-gpu-layers") + 1] == "99" and "--no-mmproj-offload" not in gpu
+
+
+def test_gpu_only_when_the_card_has_room_and_voice_mode_is_off(captioner, monkeypatch):
+    from app.voice import voice_mode
+
+    class Mode:
+        enabled = False
+        busy = ""
+
+    monkeypatch.setattr(voice_mode, "get_voice_mode", lambda: Mode)
+    monkeypatch.setattr(settings, "captioner_gpu", True)
+    monkeypatch.setattr(settings, "captioner_gpu_need_mb", 2800.0)
+    assert captioner._gpu_fits() is False  # no headroom reading wired in
+
+    captioner.vram_headroom_provider = lambda: 3000.0
+    assert captioner._gpu_fits() is True
+    captioner.vram_headroom_provider = lambda: 2000.0
+    assert captioner._gpu_fits() is False
+    captioner.vram_headroom_provider = lambda: None  # NVML can't say
+    assert captioner._gpu_fits() is False
+
+    captioner.vram_headroom_provider = lambda: 3000.0
+    Mode.enabled = True
+    assert captioner._gpu_fits() is False
+    Mode.enabled, Mode.busy = False, "enabling"  # mid-switch: enabled flips only at the end
+    assert captioner._gpu_fits() is False
+    Mode.busy = ""
+    monkeypatch.setattr(settings, "captioner_gpu", False)
+    assert captioner._gpu_fits() is False
+
+
+@pytest.mark.asyncio
+async def test_release_gpu_stops_a_gpu_sidecar_and_leaves_a_cpu_one(captioner, monkeypatch):
+    stopped = []
+
+    async def fake_stop():
+        stopped.append(True)
+
+    monkeypatch.setattr(captioner, "_stop_process", fake_stop)
+    captioner.on_gpu = False
+    await captioner.release_gpu()
+    assert stopped == []
+    captioner.on_gpu = True
+    await captioner.release_gpu()
+    assert stopped == [True]
+
+
+def test_a_gpu_sidecar_idles_out_sooner_and_counts_as_jarvis_vram(captioner, monkeypatch):
+    import app.main as main_mod
+
+    monkeypatch.setattr(settings, "captioner_gpu_idle_seconds", 60.0)
+    captioner.idle_seconds = 300.0
+    captioner.on_gpu, captioner.vram_mb = False, 0.0
+    assert captioner._idle_limit() == 300.0
+
+    monkeypatch.setattr(mod, "_captioner", captioner)
+    assert main_mod._captioner_vram_mb() == 0.0
+    captioner.on_gpu, captioner.vram_mb = True, 2600.0
+    assert captioner._idle_limit() == 60.0
+    assert main_mod._captioner_vram_mb() == 2600.0
+
+
+def test_the_governor_reads_a_gpu_captioner_beside_spark_as_ours_not_external():
+    """Numbers from the real card, 2026-11-09: desktop 1321, Spark 3779, captioner 2593 reported; 7639 of 8188 used."""
+    from app.governor.resource_governor import ResourceGovernor, SystemMetrics
+
+    gov = ResourceGovernor(enabled=True, vram_threshold=92.0, external_vram_growth_mb=1024.0)
+    used, total, ours, baseline = 7639.0, 8188.0, 3779.0 + 2593.0, 1321.0
+    m = SystemMetrics(gpu_available=True, vram_used_mb=used, vram_total_mb=total, vram_free_mb=total - used,
+                      vram_util_percent=round(used / total * 100, 1), model_vram_mb=ours,
+                      external_vram_mb=used - ours, external_vram_baseline_mb=baseline)
+    assert m.vram_util_percent >= 92.0  # over the threshold...
+    assert gov._vram_reasons(m) == []  # ...and still no reason to evict
+
+    m.model_vram_mb = 3779.0  # the captioner not counted as ours: its 2.5 GB reads as a game
+    m.external_vram_mb = used - 3779.0
+    assert gov._vram_reasons(m)

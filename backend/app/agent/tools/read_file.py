@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Optional
 from app.config import settings
 from app.agent.tools.paths import resolve_tool_path
-from app.agent.tools.file_kinds import binary_refusal, is_binary
+from app.agent.tools.file_kinds import binary_refusal, file_facts, is_binary
 from app.agent.tools.doc_readers import kind_of, read_document
 
 def read_file(
@@ -66,6 +66,11 @@ def read_file(
         return f"Error: File not found at '{file_path}' within workspace '{ws_root}'."
     if path.is_dir():
         return f"Error: '{file_path}' is a directory, not a file."
+    from app.agent.captioner import IMAGE_MIMES
+    if path.suffix.lower() in IMAGE_MIMES:
+        # The orchestrator swaps the marker for the pixels (a model that can see) or a fresh
+        # description answering the user's message (the captioner) -- see screen.py.
+        return f"Image file '{file_path}' ({file_facts(path)}). [image:{path}]"
     document = kind_of(path) is not None  # PDF / Word / Excel / PowerPoint: text is extracted, not read raw
     if not document and is_binary(path):
         return binary_refusal(path, file_path)

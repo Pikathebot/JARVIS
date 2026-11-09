@@ -37,6 +37,8 @@ def _message_dict(row: Message, meta: bool = False) -> dict[str, Any]:
         msg["created_at"] = row.created_at
     if row.reasoning_content:
         msg["reasoning_content"] = row.reasoning_content
+    if row.attachment_text:
+        msg["attachment_text"] = row.attachment_text
     if row.name:
         msg["name"] = row.name
     if row.tool_calls_json:
@@ -476,7 +478,8 @@ class MemoryStore:
         name: Optional[str] = None,
         tool_calls: Optional[list] = None,
         is_summary: bool = False,
-        reasoning_content: Optional[str] = None
+        reasoning_content: Optional[str] = None,
+        attachment_text: Optional[str] = None,
     ) -> None:
         # chat_mode=None: make sure the row exists, but leave its mode alone. The default
         # ("WORKSPACE") rewrote every FREEFORM or SYSTEM session's mode on its first message.
@@ -492,6 +495,7 @@ class MemoryStore:
                     role=role,
                     content=content,
                     reasoning_content=reasoning_content,
+                    attachment_text=attachment_text,
                     name=name,
                     tool_calls_json=tool_calls_str,
                     token_estimate=token_estimate,

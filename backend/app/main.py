@@ -186,6 +186,14 @@ def _laya_vram_mb() -> float:
     return laya.vram_mb if laya.is_running() else 0.0
 
 
+def _captioner_vram_mb() -> float:
+    """The image captioner while it runs on the GPU (PLAN 4.30); 0 on the CPU or stopped."""
+    from app.agent.captioner import get_image_captioner
+
+    cap = get_image_captioner()
+    return cap.vram_mb if cap.on_gpu and cap.is_running() else 0.0
+
+
 governor = ResourceGovernor(
     enabled=settings.governor_enabled,
     poll_interval=settings.governor_poll_interval,
@@ -200,7 +208,8 @@ governor = ResourceGovernor(
     on_throttle_unload=auto_unload_models,
     # Ours = the chat model plus voice mode's Laya sidecar (~1 GB on the GPU while it runs),
     # which otherwise reads as an external workload growing past the launch baseline.
-    model_vram_mb_provider=lambda: get_runtime_process_manager().model_vram_mb + _laya_vram_mb() + transcriber.vram_mb,
+    model_vram_mb_provider=lambda: (get_runtime_process_manager().model_vram_mb + _laya_vram_mb() + transcriber.vram_mb
+                                    + _captioner_vram_mb()),
     external_vram_floor_mb=settings.governor_external_vram_floor_mb,
     external_vram_baseline_provider=lambda: get_runtime_process_manager().external_vram_baseline_mb,
     external_vram_growth_mb=settings.governor_external_vram_growth_mb,
@@ -210,6 +219,11 @@ governor = ResourceGovernor(
 )
 # The launch ladder asks the governor how much of the card is free before each rung.
 get_runtime_process_manager().vram_headroom_provider = (
+    lambda: governor.vram_headroom_mb(reserve_mb=settings.llama_launch_vram_reserve_mb)
+)
+# The image captioner runs on the GPU only when this much of the card is free (PLAN 4.30).
+from app.agent.captioner import get_image_captioner as _get_image_captioner
+_get_image_captioner().vram_headroom_provider = (
     lambda: governor.vram_headroom_mb(reserve_mb=settings.llama_launch_vram_reserve_mb)
 )
 # ...and how much is free at all, which picks the launch profile (PLAN 4.28, data/launch_profiles.json).

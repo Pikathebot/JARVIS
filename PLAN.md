@@ -40,7 +40,7 @@ Principles that have held up:
    |                   |                                               (worker thread, timeouts)
    |                   ├── llama-server :8001  main: Ornith 1.5 9B IQ3_XXS + its mmproj, 32k ctx
    |                   |                       fast: MiniCPM5-2B Q4_K_M (text-only)
-   |                   ├── captioner  :8002  Qwen3-VL-2B Q4_K_M, CPU, only for models without vision
+   |                   ├── captioner  :8002  Qwen3-VL-2B Q4_K_M, GPU when it fits else CPU, only for models without vision
    |                   └── RAG ── embedder :8003  nomic-embed-text-v1.5, CPU ── FTS5 + Qdrant(local)
    ├── governor (NVML/psutil + per-process GPU counters) ── launch ladder, eviction
    ├── awareness monitor ── rules, routines, proactive actions ── SSE /api/awareness/stream
@@ -3314,9 +3314,32 @@ claims only; nothing downloaded or run.
   question prompt 21/21 at 1.2-2.8 s/image, generic prompt 18/21 (missed the TypeError line) -- so Q4 needs the question passed in.
   VRAM: desktop 1133 + Spark 3779 + captioner 2544 = 7456 of 8188 MiB, 732 free; no spill (Spark alone already shows 772 MiB
   "shared" = pinned host buffers; the captioner adds ~124). Fits, but thin: voice mode (Laya + Bark CUDA ~1.3 GB) or a browser
-  grabbing ~700 MB would not. Q4 CPU speed not measured yet. Not switched yet: needs the user's call on a GPU captioner (code change:
-  offload + its VRAM counted in `model_vram_mb_provider` like Laya, CPU fallback when the card is short / voice mode) and passing
-  the user's question to `describe`.
+  grabbing ~700 MB would not.
+- **Captioner work BUILT 2026-11-09 (user: "Yes please" to question + GPU mode + keeping the caption + re-asking).** Build + test
+  verified (1707 pass) and GPU mode checked on the real card beside Spark; **not seen in the app yet.** Q4 CPU = 14-43 s/image, 21/21.
+  - Models moved to `models/captioner/` (the catalogue hides that folder from the model picker; `qwen3-vl-2b/` would have shown).
+  - **The user's question goes to the sidecar** (`captioner.question_prompt`; `annotate(..., question)` from the orchestrator).
+  - **The caption outlives its turn:** Alembic 011 adds `messages.attachment_text`; the user row stores this turn's image
+    descriptions apart from the bubble text (`_image_captions`), and `_replay_units` appends them onto that turn in later turns.
+    History used to keep only the typed text, so "and the last line?" had nothing (true for Ornith's pixels too).
+  - **Re-asking about an earlier image:** `read_file` on an image returns an `[image:<path>]` marker, like look_at_screen's
+    `[screenshot:<path>]`; the now-async `_tool_message_content` sends pixels to a seeing slot or a fresh caption (asked the
+    user's current message) to a blind one, and that caption is what history keeps. **This also fixes look_at_screen on Spark**,
+    which said "can't see images (usually low VRAM)" every time. No new tool, so the head is unchanged. Known limit: in Freeform,
+    uploads land in `workspace/files`, outside the Freeform home, so re-reading one asks for approval once (gate untouched).
+  - **GPU mode** (`CAPTIONER_GPU`, default on): at start the sidecar takes the GPU only if the governor's headroom (after the
+    384 MiB launch reserve) is >= `CAPTIONER_GPU_NEED_MB` 2600 and voice mode is off, else the CPU; its measured VRAM is added to
+    `model_vram_mb_provider` (`_captioner_vram_mb`, like Laya) so the governor never reads it as external; 60 s idle on the GPU
+    (300 on the CPU); `release_gpu()` runs before every chat-model launch (`_launch_with_budget`) so the ladder never sees 2.5 GB
+    missing. Real card beside Spark: headroom 2704 -> GPU; 9.0 s first image (with start-up), then 1.2-1.6 s; reported 2593 MiB
+    vs 2539 measured (5100 -> 7639); `release_gpu` back to 5100. A 2800 need kept it on the CPU there, hence 2600.
+    **All GPU numbers were measured with Jarvis closed** (desktop 1.1-1.3 GB). With the app open its glass renderer + capture
+    and the user's usual desktop hold more (~2.3 GB in earlier notes), which leaves ~1.7 GB beside Spark: then the CPU path
+    (14-43 s) is what runs. Check on device: backend.log "Starting image captioner on the GPU/CPU" during an image chat.
+    Governor checked in code + a test with the measured numbers: the >=92% rule evicts only at the 99% ceiling or on
+    external growth >= 1 GB, and the captioner is subtracted as ours, so 93% beside Spark is not a reason. `release_gpu`
+    takes the start lock (a sidecar still starting is waited for), and voice mode mid-switch (`busy == "enabling"`) keeps it off the GPU.
+  - Unverified: in the app (an image chat, a follow-up about it, look_at_screen), with a browser open, voice mode switching.
 - Next: step 4 fixes (deck tool, expired card recorded for the model, the router miss).
 
 ### 4.31 Settings → Updates: llama.cpp and the voice packages (raised by the user 2026-11-01) -- DONE (user: "update works good", 11-01)

@@ -67,11 +67,18 @@ class Settings(BaseSettings):
     # started on the first image, stopped after captioner_idle_seconds without one.
     captioner_enabled: bool = Field(default=True, alias="CAPTIONER_ENABLED")
     captioner_model_path: str = Field(
-        default="models/qwen3-vl-2b/Qwen3VL-2B-Instruct-Q4_K_M.gguf", alias="CAPTIONER_MODEL_PATH"
+        default="models/captioner/Qwen3VL-2B-Instruct-Q4_K_M.gguf", alias="CAPTIONER_MODEL_PATH"
     )
     captioner_port: int = Field(default=8002, alias="CAPTIONER_PORT")
     captioner_idle_seconds: float = Field(default=300.0, alias="CAPTIONER_IDLE_SECONDS")
     captioner_threads: int = Field(default=0, alias="CAPTIONER_THREADS")  # 0 = llama-server default
+    # GPU when the card has room (PLAN 4.30: Qwen3-VL-2B Q4 is 1-3 s/image there vs 14-43 s on the CPU,
+    # and +2544 MiB measured beside Spark), else the CPU. Never in voice mode; stopped before a main launch.
+    captioner_gpu: bool = Field(default=True, alias="CAPTIONER_GPU")
+    # Free VRAM needed on top of the launch reserve (measured 2544 MiB after an image; 2800 kept it off the
+    # GPU beside Spark, whose desktop left 2708 after the reserve).
+    captioner_gpu_need_mb: float = Field(default=2600.0, alias="CAPTIONER_GPU_NEED_MB")
+    captioner_gpu_idle_seconds: float = Field(default=60.0, alias="CAPTIONER_GPU_IDLE_SECONDS")
 
     # Context Limits (Amendment 2)
     llama_ctx_size_main: int = Field(default=16384, alias="LLAMA_CTX_SIZE_MAIN")

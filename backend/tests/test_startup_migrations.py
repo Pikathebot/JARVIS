@@ -53,5 +53,5 @@ def test_a_database_behind_head_still_gets_migrated(temp_db):
     with sqlite3.connect(temp_db) as db:
         columns = {row[1] for row in db.execute("PRAGMA table_info(messages)")}
         stamped = db.execute("SELECT version_num FROM alembic_version").fetchone()[0]
-    assert "reasoning_content" in columns
-    assert stamped == "010"  # head (010: the Default Workspace's own folder, PLAN 4.18)
+    assert "reasoning_content" in columns and "attachment_text" in columns
+    assert stamped == "011"  # head (011: a user turn's image descriptions, PLAN 4.30)

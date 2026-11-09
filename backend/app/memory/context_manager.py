@@ -55,6 +55,9 @@ def _replay_units(stored: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
             ])
             continue
         msg_dict: dict[str, Any] = {"role": role, "content": msg.get("content", "")}
+        if role == "user" and msg.get("attachment_text"):
+            # the images this turn carried, as the captioner described them (stored apart from the bubble text)
+            msg_dict["content"] = f"{msg_dict['content']}\n\n{msg['attachment_text']}"
         if msg.get("tool_calls"):
             msg_dict["tool_calls"] = msg["tool_calls"]
         units.append([msg_dict])

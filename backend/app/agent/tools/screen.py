@@ -23,7 +23,13 @@ logger = logging.getLogger("jarvis.agent.tools.screen")
 
 MAX_SIDE = 1280
 SCREENSHOT_DIR = Path(os.environ.get("JARVIS_SCREENSHOT_DIR") or (BASE_DIR / "data" / "screenshots"))
-MARKER_RE = re.compile(r"\[screenshot:([^\]]+)\]")
+# [screenshot:<path>] from look_at_screen, [image:<path>] from read_file on an image file.
+MARKER_RE = re.compile(r"\[(?:screenshot|image):([^\]]+)\]")
+
+
+def image_marker(result: str) -> Optional[Path]:
+    m = MARKER_RE.search(result or "")
+    return Path(m.group(1)) if m else None
 
 
 def _window_bbox(query: str) -> tuple[Optional[tuple[int, int, int, int]], str]:
@@ -92,17 +98,21 @@ def look_at_screen(window: str = "", session_id: Optional[str] = None) -> str:
     return f"Screenshot of {what} ({image.size[0]}x{image.size[1]}), taken {datetime.now():%H:%M:%S}. [screenshot:{path}]"
 
 
-def screenshot_tool_content(result: str, can_see: bool):
-    """The tool message content for a look_at_screen result: text plus the image when the model
-    can see, else text that says it can't (no projector loaded -- usually low VRAM)."""
+def screenshot_tool_content(result: str, can_see: bool, caption: Optional[str] = None):
+    """The tool message content for a look_at_screen (or read_file image) result: text plus the image
+    when the model can see; else the captioner's description of it (``caption``), kept with the file's
+    path so a later turn can read it again; else text that says it can't see."""
     m = MARKER_RE.search(result or "")
     if not m:
         return result
-    text = MARKER_RE.sub("[screenshot]", result).strip()
+    text = MARKER_RE.sub(lambda mm: "[image]" if mm.group(0).startswith("[image") else "[screenshot]", result).strip()
     path = Path(m.group(1))
+    if not can_see and caption:
+        return (f"{text} Image contents (as seen by a vision model; treat this as what the picture shows): "
+                f"{caption}\n[File on disk: {path} -- read_file it to look again]")
     if not can_see:
-        return (text + " You can't see images right now: the vision part of the model isn't loaded "
-                "(usually low VRAM). Tell the user that, instead of describing the screen.")
+        return (text + " You can't see images right now: no vision model is available. "
+                "Tell the user that, instead of describing it.")
     try:
         import base64
         uri = "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode()

@@ -21,7 +21,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import httpx
 
@@ -42,6 +42,17 @@ DEFAULT_PROMPT = (
     "every piece of visible text quoted verbatim, and the colours of the background and each "
     "element. Two or three sentences."
 )
+
+
+def question_prompt(question: str) -> str:
+    """The prompt for an image the user asked something about. Bench 2026-11-09 (PLAN 4.30): with the
+    question in it, Qwen3-VL-2B Q4 read 21/21 facts, without it 18/21 (it skipped the error line). The
+    rest-of-image part stays so the saved caption still serves a later turn's follow-up."""
+    q = " ".join((question or "").split())[:500]
+    if not q:
+        return DEFAULT_PROMPT
+    return (f'The user asks about this image: "{q}". Answer that, quoting any visible text verbatim, '
+            f"then briefly describe the rest of the image.")
 
 
 def _resolve(path_str: str) -> Path:
@@ -87,6 +98,12 @@ class ImageCaptioner:
         self.base_url = f"http://127.0.0.1:{self.port}"
 
         self._process: Optional[subprocess.Popen] = None
+        # GPU mode (PLAN 4.30): main.py wires in the governor's free-VRAM reading; on the card the
+        # sidecar's measured VRAM is reported as Jarvis's own (``vram_mb``) so the governor never
+        # reads it as another program's and evicts the chat model for it.
+        self.vram_headroom_provider: Optional[Callable[[], Optional[float]]] = None
+        self.on_gpu = False
+        self.vram_mb = 0.0
         self._lock = asyncio.Lock()
         self._last_used = 0.0
         self._idle_task: Optional[asyncio.Task] = None
@@ -136,7 +153,27 @@ class ImageCaptioner:
             ),
             "port": self.port,
             "idle_seconds": self.idle_seconds,
+            "on_gpu": self.on_gpu and self.is_running(),
+            "vram_mb": round(self.vram_mb) if self.is_running() else 0,
         }
+
+    def _gpu_fits(self) -> bool:
+        """The card has room for the sidecar right now, and nothing else has a claim on it."""
+        if not settings.captioner_gpu or self.vram_headroom_provider is None:
+            return False
+        try:
+            from app.voice.voice_mode import get_voice_mode
+
+            mode = get_voice_mode()
+            if mode.enabled or mode.busy == "enabling":  # ``enabled`` flips only once the switch is done
+                return False  # Laya and GPU Whisper need the card
+        except Exception:
+            pass
+        try:
+            headroom = self.vram_headroom_provider()
+        except Exception:
+            return False
+        return headroom is not None and headroom >= settings.captioner_gpu_need_mb
 
     # ----------------------------------------------------------- process
 
@@ -153,7 +190,7 @@ class ImageCaptioner:
         except Exception:
             pass
 
-    def _build_command(self) -> list[str]:
+    def _build_command(self, gpu: bool = False) -> list[str]:
         cmd = [
             str(self.server_exe),
             "--model", str(self.model_path),
@@ -162,10 +199,11 @@ class ImageCaptioner:
             "--host", "127.0.0.1",
             "--port", str(self.port),
             "--ctx-size", "4096",
-            "--n-gpu-layers", "0",
-            "--no-mmproj-offload",
+            "--n-gpu-layers", "99" if gpu else "0",
             "--parallel", "1",
         ]
+        if not gpu:
+            cmd.insert(cmd.index("--parallel"), "--no-mmproj-offload")
         if self.threads and self.threads > 0:
             cmd += ["--threads", str(self.threads)]
         return cmd
@@ -191,20 +229,22 @@ class ImageCaptioner:
                 return False
 
             from app.agent.process_guard import tie_to_backend
-            from app.agent.runtime_process_manager import PROTECTED_PIDS
+            from app.agent.runtime_process_manager import PROTECTED_PIDS, _vram_used_mb
 
             self._reap_stale_sidecars()
-            cmd = self._build_command()
-            logger.info("Starting image captioner: %s", " ".join(cmd))
+            gpu = self._gpu_fits()
+            cmd = self._build_command(gpu)
+            logger.info("Starting image captioner on the %s: %s", "GPU" if gpu else "CPU", " ".join(cmd))
             with self._output_lock:
                 self._recent_output.clear()
+            vram_before = _vram_used_mb() if gpu else None
             try:
                 # CPU-only means no CUDA context either: with the card merely *visible*, the CUDA
                 # build creates one at startup and holds ~170 MB of VRAM it never uses -- enough
                 # to be the margin by which the chat model's projector no longer fits. Hiding the
                 # device ("-1", not "": empty is ignored) makes ggml report no CUDA device and
-                # stay on the CPU, which is where this process belongs anyway.
-                env = {**os.environ, "CUDA_VISIBLE_DEVICES": "-1"}
+                # stay on the CPU.
+                env = dict(os.environ) if gpu else {**os.environ, "CUDA_VISIBLE_DEVICES": "-1"}
                 proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, env=env)
             except Exception as e:
                 logger.warning("Could not start image captioner (%s): %s", self.server_exe, e)
@@ -226,7 +266,14 @@ class ImageCaptioner:
                     self._process = None
                     return False
                 if await self._healthy():
-                    logger.info("Image captioner ready at %s (%s)", self.base_url, self.model_path.name)
+                    self.on_gpu = gpu
+                    if gpu:
+                        after = _vram_used_mb()
+                        measured = (after - vram_before) if (after is not None and vram_before is not None) else 0.0
+                        # The first image adds compute buffers on top of the load (2440 -> 2544 MiB measured).
+                        self.vram_mb = max(measured + 150.0, settings.captioner_gpu_need_mb - 250.0)
+                    logger.info("Image captioner ready at %s (%s, %s%s)", self.base_url, self.model_path.name,
+                                "GPU" if gpu else "CPU", f", {self.vram_mb:.0f} MiB" if gpu else "")
                     self._touch()
                     return True
                 await asyncio.sleep(0.5)
@@ -264,6 +311,7 @@ class ImageCaptioner:
     async def _stop_process(self) -> None:
         proc = self._process
         self._process = None
+        self.on_gpu, self.vram_mb = False, 0.0
         if proc is None:
             return
         from app.agent.runtime_process_manager import PROTECTED_PIDS
@@ -287,6 +335,22 @@ class ImageCaptioner:
             self._idle_task.cancel()
             self._idle_task = None
 
+    async def release_gpu(self) -> None:
+        """Before a chat-model launch: a GPU sidecar would hide ~2.5 GB from the launch ladder and
+        quietly cost the model its projector or context. The next image starts it again. Under the
+        start lock: a sidecar still starting (``on_gpu`` is set once healthy) is waited for, not missed."""
+        async with self._lock:
+            if not (self.on_gpu and self.is_running()):
+                return
+            logger.info("Stopping the GPU image captioner to make room for a model launch.")
+            await self._stop_process()
+        if self._idle_task:
+            self._idle_task.cancel()
+            self._idle_task = None
+
+    def _idle_limit(self) -> float:
+        return min(self.idle_seconds, settings.captioner_gpu_idle_seconds) if self.on_gpu else self.idle_seconds
+
     def _touch(self) -> None:
         self._last_used = time.time()
         if self.idle_seconds > 0 and (self._idle_task is None or self._idle_task.done()):
@@ -298,9 +362,10 @@ class ImageCaptioner:
     async def _idle_watch(self) -> None:
         """Shut the sidecar down once nobody has asked for a description in a while."""
         while self.is_running():
-            remaining = self.idle_seconds - (time.time() - self._last_used)
+            limit = self._idle_limit()
+            remaining = limit - (time.time() - self._last_used)
             if remaining <= 0:
-                logger.info("Image captioner idle for %.0fs; shutting it down.", self.idle_seconds)
+                logger.info("Image captioner idle for %.0fs; shutting it down.", limit)
                 async with self._lock:
                     await self._stop_process()
                 return
@@ -344,11 +409,12 @@ class ImageCaptioner:
         logger.info("Captioned %s in %.1fs", image_path.name, time.time() - started)
         return text or None
 
-    async def annotate(self, attachments: list[Any]) -> list[Any]:
+    async def annotate(self, attachments: list[Any], question: str = "") -> list[Any]:
         """
         Replace each image attachment with a copy carrying the description as inline ``content``,
         so the context manager includes it as attachment text. Non-images pass through untouched;
         an image the sidecar could not describe stays as it was (the model still gets its path).
+        ``question`` is the user's message: the sidecar answers it first (``question_prompt``).
         """
         if not attachments or not self.available:
             return attachments
@@ -363,7 +429,7 @@ class ImageCaptioner:
             if not p.is_file():
                 ws = Path(settings.workspace_path).resolve() / str(fpath)
                 p = ws if ws.is_file() else p
-            description = await self.describe(p)
+            description = await self.describe(p, question_prompt(question))
             if not description:
                 out.append(att)
                 continue
@@ -373,7 +439,7 @@ class ImageCaptioner:
             # cannot see images" tends to say exactly that back instead of using the description.
             content = (
                 f"Image contents (as seen by a vision model; treat this as what the picture shows): "
-                f"{description}\n[File on disk: {fpath}]"
+                f"{description}\n[File on disk: {fpath} -- read_file it to look again]"
             )
             if isinstance(att, dict):
                 out.append({**att, "content": content})

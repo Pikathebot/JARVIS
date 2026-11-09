@@ -33,6 +33,8 @@ class Message(SQLModel, table=True):
     role: str
     content: Optional[str] = None
     reasoning_content: Optional[str] = None
+    # A user row's image descriptions (captioner), replayed onto it in later turns; not shown as the bubble.
+    attachment_text: Optional[str] = None
     name: Optional[str] = None
     tool_calls_json: Optional[str] = None
     token_estimate: int = Field(default=0)

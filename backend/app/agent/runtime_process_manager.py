@@ -662,6 +662,11 @@ class RuntimeProcessManager:
         only its failure is the caller's error: "could not fit" is a thing to report, not to
         hide behind a text-only launch that never happened.
         """
+        try:
+            from app.agent.captioner import get_image_captioner
+            await get_image_captioner().release_gpu()
+        except Exception as exc:
+            logger.debug("Could not release the GPU image captioner: %s", exc)
         rungs = self._launch_rungs(resolved_model, alias)
         requested = rungs[0]
         last_error: Optional[Exception] = None
