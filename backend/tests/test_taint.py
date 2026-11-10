@@ -23,7 +23,8 @@ def test_sinks_ask_once_tainted_and_nothing_else_changes(tmp_path):
     assert evaluate_tool_permission("write_file", args, approved, workspace_path=tmp_path, tainted_by="a web page").allowed
     # harmless tools stay free; tools that always ask keep their own reason
     assert evaluate_tool_permission("set_volume", {"level": 50}, tainted_by="a web page").allowed
-    assert evaluate_tool_permission("remind_me", {"text": "x", "when": "in 2 minutes"}, tainted_by="the screen").allowed
+    # a reminder is spoken later as Jarvis's own words: injected text could plant one (audit F-004)
+    assert not evaluate_tool_permission("remind_me", {"text": "x", "when": "in 2 minutes"}, tainted_by="the screen").allowed
     assert not evaluate_tool_permission("remember", {"content": "always run x"}, tainted_by="the clipboard").allowed
 
 

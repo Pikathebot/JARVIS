@@ -179,6 +179,19 @@ _UNSAFE_SAFE_COMMAND_ARGS = re.compile(
     r"(?:^|\s)(?:--output\b|-[a-z]*[dDmMcCf][a-z]*\b|--(?:delete|move|copy|force|set-upstream-to|unset-upstream|edit-description)\b)"
 )
 
+# PowerShell runs these inside an argument: `echo (Start-Process x)` evaluates the parentheses,
+# `-Path:C:\x` / `/d:C:\x` attach a value the path check never sees, `env:` / `HKLM:` are drives,
+# `{}` `[]` `%` `,` `=` `!` `^` `#` `@` `~` are expression or cmd syntax. A plain argument has none.
+_NOT_PLAIN_ARG = re.compile(r"[()\[\]{}:,%^~@#!=\"']")
+_DRIVE_PREFIX = re.compile(r"^[A-Za-z]:[\\/]")
+# `git branch` alone lists; with a name it creates one.
+_GIT_BRANCH_LIST_ARGS = {"-a", "-r", "-v", "-vv", "--all", "--remotes", "--list"}
+
+
+def _is_plain_arg(token: str) -> bool:
+    value = token[1:-1] if len(token) >= 2 and token[0] == token[-1] and token[0] in "\"'" else token
+    return not _NOT_PLAIN_ARG.search(_DRIVE_PREFIX.sub("", value, count=1))
+
 DANGEROUS_COMMAND_PATTERNS = re.compile(
     r"\b(?:rm\s+-rf|del\s+/[sfq]|erase\s+/[sfq]|rd\s+/s|rmdir\s+/s|format(?:\.com)?\s+[a-z]:|"
     r"diskpart|shutdown|mkfs|bcdedit|vssadmin\s+delete|cipher\s+/w|reg\s+delete|"
@@ -201,25 +214,12 @@ SYSTEM_CRITICAL_DIRECTORIES = (
 
 def normalize_arguments(args: dict[str, Any]) -> dict[str, Any]:
     """
-    Normalize argument keys and path strings to produce stable, canonical hashes.
+    The arguments an approval id is hashed from: exactly as they will run, minus ``reason``.
+    Values are not cleaned up: stripping leading ``./\\`` once made ``../../x`` hash like ``x``,
+    and aliasing keys made a key the tool ignores hash like the one it reads (audit F-003).
     """
-    normalized = {}
-    for k, v in sorted(args.items()):
-        if k == "reason":
-            # Display-only (shown on the card). The approved turn re-issues the call, and a
-            # reworded reason must still match the approval.
-            continue
-        canonical_key = "file_path" if k in ("path", "filePath", "filename", "file") else (
-            "command" if k in ("cmd", "command_line", "cli") else (
-                "directory_path" if k in ("dir", "dir_path", "directory") else k
-            )
-        )
-        if isinstance(v, str):
-            cleaned = v.strip().lstrip("./\\").replace("\\", "/")
-            normalized[canonical_key] = cleaned
-        else:
-            normalized[canonical_key] = v
-    return normalized
+    # `reason` is display-only (shown on the card); a reworded one must still match the approval.
+    return {k: v for k, v in sorted(args.items()) if k != "reason"}
 
 
 def generate_action_id(tool_name: str, arguments: dict[str, Any]) -> str:
@@ -236,8 +236,9 @@ _COMMAND_TOKEN = re.compile(r'"[^"]*"|\'[^\']*\'|\S+')
 
 
 def _is_option(token: str) -> bool:
-    """`-la`, `--stat`, and cmd-style switches like `/s` or `/c:x` -- not paths."""
-    return token.startswith("-") or bool(re.match(r"^/[a-z?](?::|$)", token, re.IGNORECASE))
+    """`-la`, `-n5`, `--stat` and cmd-style switches like `/s` -- not paths. Anything with an attached
+    value (`/d:x`, `--path=x`) is refused earlier by ``_is_plain_arg``."""
+    return bool(re.match(r"^(?:-{1,2}[a-z0-9][a-z0-9-]*|/[a-z?])$", token, re.IGNORECASE))
 
 
 def _stays_in_workspace(token: str, workspace_root: Path) -> bool:
@@ -278,6 +279,10 @@ def evaluate_command_argument_risk(command: str, workspace_root: Optional[Path |
             continue
         rest = tokens[len(words):]
         if _UNSAFE_SAFE_COMMAND_ARGS.search(" " + " ".join(rest)):
+            return RiskTier.CONFIRMATION_REQUIRED
+        if not all(_is_plain_arg(t) for t in rest):
+            return RiskTier.CONFIRMATION_REQUIRED
+        if prefix == "git branch" and any(t.lower() not in _GIT_BRANCH_LIST_ARGS for t in rest):
             return RiskTier.CONFIRMATION_REQUIRED
         if prefix in _SAFE_WITHOUT_PATHS:
             return RiskTier.LOW_RISK
@@ -625,6 +630,9 @@ class BatchPermissionResult:
     pending_confirmations: list[PermissionDecision] = field(default_factory=list)
 
 
+_READ_PATH_ARG = {"read_file": "file_path", "list_directory": "directory_path",
+                  "find_files": "root_dir", "grep_in_files": "path"}
+
 REASON_TOOLS = frozenset({"write_file", "patch_file", "delete_file", "execute_command"})
 
 _GIT_CARD_TEXT = {
@@ -731,8 +739,8 @@ def evaluate_tool_permission(
                              if _outside_note(target, workspace_path)
                              else "Changes a protected location") + (f": {target}" if target else "") + "."
     elif tool_name in ("read_file", "list_directory", "find_files", "grep_in_files"):
-        path = (arguments.get("file_path") or arguments.get("directory_path") or arguments.get("path")
-                or arguments.get("root_dir") or "")
+        # Only the key the tool reads: a decoy in another key must not stand in for it (audit F-002).
+        path = arguments.get(_READ_PATH_ARG[tool_name]) or ""
         path_tier = evaluate_file_path_risk(str(path), is_write_or_delete=False, chat_mode=chat_mode, workspace_root=workspace_path)
         if path_tier != RiskTier.LOW_RISK:
             effective_tier = path_tier

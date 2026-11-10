@@ -3470,3 +3470,22 @@ record is in `docs/MILESTONES.md`. Still open:
 - Deleting a chat leaves its artifacts in the DB with no chat (FK `ON DELETE SET NULL`): invisible now, but they
   pile up. Delete them with the chat?
 - Approvals still expire after 90 s: a card brought back later than that is refused when approved.
+
+### 4.37 Fable audit, Phase 1: permission-gate bypasses (2026-11-10) -- built, test-verified
+Audit: `fable-report/JARVIS_AUDIT.md`. Phase 1 = F-001..F-004, each reproduced by a probe before the fix.
+- **F-001** `execute_command` "safe" commands: every argument must be plain (`_is_plain_arg` in `permissions.py`: no
+  `()[]{}:,%^~@#!=` or inner quotes, a leading `X:\` drive allowed), `_is_option` only takes bare switches, `echo` is no
+  longer exempt, `git branch` runs only bare or with list flags. `echo (Start-Process x)`, `cat -Path:C:\x`, `cat env:X`,
+  `findstr /d:C:\Users`, `git branch new` now ask.
+- **F-004** taint inverted: `taint.SAFE_WHEN_TAINTED` lists reads and harmless controls; every other tool (incl. unknown/MCP)
+  asks after outside text. Behaviour change: `remind_me`, `create_artifact`, `project_state`, `launch_app`, `execute_command`
+  now ask in a turn that read a web page/screen/clipboard/mail; `reminders` asks unless listing.
+- **F-002** the gate gets `orchestrator.gate_args()` (schema fields as the model set them, no defaults), and the read tools'
+  branch reads only the key each tool uses (`_READ_PATH_ARG`). Decoy keys no longer hide the real path.
+- **F-003** `normalize_arguments` hashes values exactly (only `reason` dropped): `../../x` and `x` get different approval ids.
+  Not done: the audit's single-use-per-turn approval (step 3) and path resolution in the hash (step 2) -- exact hashing
+  already closes the collision.
+- Tests: `test_gate_bypasses.py` (50), `test_taint.py` line updated for `remind_me`. Full suite 1767 pass; one deselected,
+  `test_voice.py::test_chat_with_wake_word_prefix`, reached the live llama-server on :8001 (app running) and failed on the
+  model's reply, unrelated. **Unverified on device.**
+  **Next:** Phase 2 (F-005 park TTL vs phone approval window, F-009 launch_app, F-006 SYSTEM mode, F-007, F-015).

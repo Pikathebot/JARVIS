@@ -167,6 +167,19 @@ def needs_a_tool(user_message: str) -> bool:
     return bool(_NEEDS_A_TOOL.match(user_message or ""))
 
 
+def gate_args(name: str, args: Any) -> Any:
+    """The arguments the tool will really get, for the permission gate: schema fields only, as the
+    model set them (no defaults filled in, so approval ids don't move). Keys the schema drops can't
+    steer the gate (audit F-002). A call that fails validation keeps its raw args; it never runs."""
+    schema = get_tool_schema(name)
+    if schema is None or not isinstance(args, dict):
+        return args
+    try:
+        return schema.model_validate(args).model_dump(exclude_unset=True)
+    except Exception:
+        return args
+
+
 def drop_unofferable_calls(content: str) -> tuple[str, bool]:
     """On a turn with no tools: (the reply, whether a written-out tool call replaced it). The text
     around such a call is the run-up to it ("I'll check your system status. One moment.") and
@@ -2328,7 +2341,8 @@ class AgentOrchestrator:
                 break
 
             batch_result = evaluate_tool_calls_batch(
-                tool_calls=[{"name": tc["name"], "args": tc["args"]} for tc in normalized_tool_calls],
+                tool_calls=[{"name": tc["name"], "args": gate_args(tc["name"], tc["args"])}
+                            for tc in normalized_tool_calls],
                 approved_action_ids=approved_action_ids,
                 chat_mode=chat_mode,
                 workspace_path=str(ws_root),

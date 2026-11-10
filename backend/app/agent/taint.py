@@ -28,7 +28,15 @@ SOURCES: dict[str, str] = {
     "coding": "a coding site",
 }
 FILE_READS = frozenset({"read_file", "read_artifact"})
-SINKS = frozenset({"type_text", "press_keys", "write_file", "patch_file", "set_clipboard", "remember"})
+# Everything else is a sink: once a turn is tainted, any tool not listed here (including unknown
+# and MCP tools) asks. Listed = pure reads, or controls that carry nothing out (audit F-004: a list
+# of sinks missed execute_command, launch_app, artifacts, reminders and project state).
+SAFE_WHEN_TAINTED = frozenset({
+    "read_file", "list_directory", "find_files", "grep_in_files", "read_artifact",
+    "web_search", "fetch_url", "research", "look_at_screen", "get_clipboard",
+    "get_system_status", "list_processes", "git_status", "git_diff", "git_log", "recall",
+    "set_volume", "set_mute", "media_control", "scroll", "focus_app", "enter_game_mode",
+})
 FILE_WRITES = frozenset({"write_file", "patch_file"})
 # Tools that both read and write: only their writing actions are sinks (PLAN 4.16).
 ACTION_SINKS: dict[str, frozenset[str]] = {
@@ -43,7 +51,9 @@ ACTION_SINKS: dict[str, frozenset[str]] = {
 def is_sink(tool: str, args: dict[str, Any]) -> bool:
     if tool in ACTION_SINKS:
         return str((args or {}).get("action") or "list").strip().lower() in ACTION_SINKS[tool]
-    return tool in SINKS
+    if tool == "reminders":
+        return str((args or {}).get("action") or "list").strip().lower() != "list"
+    return tool not in SAFE_WHEN_TAINTED
 
 _lock = threading.Lock()
 _outside_files: dict[str, set[str]] = {}  # session -> resolved paths Jarvis wrote while tainted
