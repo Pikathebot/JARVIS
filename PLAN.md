@@ -3489,3 +3489,24 @@ Audit: `fable-report/JARVIS_AUDIT.md`. Phase 1 = F-001..F-004, each reproduced b
   `test_voice.py::test_chat_with_wake_word_prefix`, reached the live llama-server on :8001 (app running) and failed on the
   model's reply, unrelated. **Unverified on device.**
   **Next:** Phase 2 (F-005 park TTL vs phone approval window, F-009 launch_app, F-006 SYSTEM mode, F-007, F-015).
+
+### 4.38 Fable audit, Phase 2: remaining gate and exposure issues (2026-11-10) -- built, test-verified
+- **F-005** a paused turn and its taint now wait as long as the approval does (`taint.park_seconds`: the ask's timeout
+  + 30 s, never when the timeout is 0). A phone approval at 2-10 min resumes the turn tainted instead of re-running it.
+  Not done: the audit's "refuse to re-run when the park is gone" (only a restart reaches that path now).
+- **F-009** `launch_app` runs unasked only for `APP_ALIASES`, known URI schemes and real Start Menu shortcuts. Any other
+  PATH program (`shutdown`, `mshta`, `rundll32`) or a `.lnk`/`.url` lying in a folder asks. `cmd`/`powershell` stay
+  aliases (open a terminal window).
+- **F-006** `chat_mode=SYSTEM` is honoured only with `SYSTEM_MODE_ENABLED=true` (default off; no client sends it), via
+  `permissions.chat_mode_from`. Protected folders are also tested on the resolved path (`_in_protected_folder`: SystemRoot,
+  Program Files x2, ProgramData, both Startup folders), so `..\..\Windows`, `\?\C:\Windows`, `C:\PROGRA~1` are HIGH_RISK.
+- **F-007** the desktop port refuses a foreign Origin or Host even with no token (`ALLOWED_HOSTS`, default loopback; DNS
+  rebinding and cross-site POSTs to a hand-started backend). Dead `vscode-webview://*` origin removed. Not done: generating
+  a token when none is set, and `BackendHost.cs` checking that a listener on :8000 is ours.
+- **F-015** on the remote port `GET /api/confirmations` lists only the thread's asks and `deny` refuses other sessions' ids.
+- Tests: `test_gate_phase2.py` (18), `test_api_token.py` +3, conftest allows the test clients' host names. Full suite 1788
+  pass (live-model voice test deselected as before). **Unverified on device** -- check the desktop app still connects
+  (Host check) and a late iPad approval resumes.
+  **Next:** Phase 3 (F-008 tool executor/bounded tools, F-011 gate off the event loop, F-013 uploads, F-012 sessions,
+  F-010 MCP client, F-014 per-session lock).
+

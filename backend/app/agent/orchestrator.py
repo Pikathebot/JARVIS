@@ -4,6 +4,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -17,6 +18,7 @@ from app.agent.tools.paths import freeform_root
 from app.agent.tools.registry import AVAILABLE_TOOLS, FREEFORM_MODE, execute_tool, get_tool_schema, tools_for_space
 from app.agent.permissions import (
     BASE_TOOL_RISK_MAP,
+    chat_mode_from,
     evaluate_tool_calls_batch,
     evaluate_tool_permission,
     url_provenance_text,
@@ -1230,7 +1232,7 @@ class AgentOrchestrator:
         session_data = self.memory_store.get_or_create_session(session_id, chat_mode=chat_mode, project_id=resolved_project_id)
         effective_mode_str = (requested or session_data.get("chat_mode") or "WORKSPACE").upper()
         tool_context["chat_mode"] = effective_mode_str
-        resolved_chat_mode = ChatMode.SYSTEM if effective_mode_str == "SYSTEM" else ChatMode.WORKSPACE
+        resolved_chat_mode = chat_mode_from(effective_mode_str)
         return resolved_project_id, workspace_path, tool_context, effective_mode_str, resolved_chat_mode
 
     def _resolve_workspace_context(
@@ -2364,7 +2366,8 @@ class AgentOrchestrator:
                 ]
                 registry = get_confirmation_registry()
                 registry.ask(session_id, pending_list)
-                taint.park(session_id, tainted_by)
+                park_for = taint.park_seconds(registry.timeout_seconds)
+                taint.park(session_id, tainted_by, seconds=park_for)
                 # The client shows `response` in place of what streamed: keep what the model already
                 # wrote this turn (on device a whole summary vanished behind the approval card).
                 shown = said + ([content.strip()] if content.strip() and not replaying else [])
@@ -2377,6 +2380,7 @@ class AgentOrchestrator:
                     workspace_path=str(ws_root), tool_context=dict(tool_context or {}),
                     max_iterations=max_iterations, tools_used=tools_used, metrics=metrics,
                     call_history=call_history, nudged=nudged, claim_checked=claim_checked, tainted_by=tainted_by,
+                    expires_at=time.monotonic() + park_for,
                 ))
                 prompt = build_confirmation_prompt(
                     pending_list, persona_manager.get_active(), re_asked=registry.last_ask_was_repeat

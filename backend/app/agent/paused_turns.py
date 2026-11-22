@@ -10,7 +10,7 @@ messages so far, the round's tool calls, what it has done and said. The continua
 those calls and carries on from the next round.
 
 One parked turn per session, taken once, dropped when denied, by the session's purge or after
-``PARK_SECONDS``. A continuation with nothing parked (a restart, an expiry) re-runs the turn as before.
+as long as its approval stays valid (``taint.park_seconds``). A continuation with nothing parked (a restart, an expiry) re-runs the turn as before.
 """
 from __future__ import annotations
 

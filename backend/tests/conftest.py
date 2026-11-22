@@ -40,6 +40,8 @@ os.environ.setdefault("JARVIS_BRIEFING_STATE", os.path.join(os.path.dirname(_TES
 os.environ.setdefault("REMOTE_PORT", "0")
 os.environ.setdefault("JARVIS_REMOTE_DEVICES_PATH", os.path.join(os.path.dirname(_TEST_DB), "remote.json"))
 os.environ.setdefault("JARVIS_REMOTE_VAPID_PATH", os.path.join(os.path.dirname(_TEST_DB), "remote_vapid.pem"))
+# The test clients' made-up host names, beside loopback (the Host check in app/api_token.py).
+os.environ.setdefault("ALLOWED_HOSTS", '["127.0.0.1", "localhost", "[::1]", "test", "t", "testserver"]')
 
 import pytest
 from unittest.mock import patch

@@ -706,6 +706,7 @@ app.add_middleware(
     token=settings.api_token,
     allowed_origins=settings.allowed_cors_origins,
     remote_port=settings.remote_port,
+    allowed_hosts=settings.allowed_hosts,
 )
 _MOBILE_DIR = Path(__file__).resolve().parent / "static" / "m"
 

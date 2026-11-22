@@ -297,6 +297,35 @@ def evaluate_command_argument_risk(command: str, workspace_root: Optional[Path |
 WORKSPACE_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 
 
+def chat_mode_from(name: Optional[str]) -> ChatMode:
+    """The gate's mode for a turn's chat_mode string. SYSTEM only when the setting allows it."""
+    from app.config import settings
+
+    if str(name or "").upper() == "SYSTEM" and settings.system_mode_enabled:
+        return ChatMode.SYSTEM
+    return ChatMode.WORKSPACE
+
+
+def _protected_folders() -> list[str]:
+    env = os.environ
+    roots = [env.get("SystemRoot"), env.get("ProgramFiles"), env.get("ProgramFiles(x86)"),
+             env.get("ProgramW6432"), env.get("ProgramData")]
+    for base in (env.get("APPDATA"), env.get("ProgramData")):
+        if base:
+            roots.append(os.path.join(base, "Microsoft", "Windows", "Start Menu", "Programs", "Startup"))
+    return [_folder_key(r) for r in roots if r]
+
+
+def _folder_key(path: str) -> str:
+    s = str(path).replace("\\", "/").lower().rstrip("/")
+    return s[4:] if s.startswith("//?/") else s
+
+
+def _in_protected_folder(resolved: Path) -> bool:
+    key = _folder_key(resolved)
+    return any(key == root or key.startswith(root + "/") for root in _protected_folders())
+
+
 def evaluate_file_path_risk(
     file_path: str,
     is_write_or_delete: bool = False,
@@ -331,6 +360,11 @@ def evaluate_file_path_risk(
         if resolved == workspace_resolved or workspace_resolved in resolved.parents:
             return RiskTier.LOW_RISK
         
+        # The literal check above misses `..\..\Windows`, `\\?\C:\Windows`, 8.3 names, other drives
+        # and autostart folders (audit F-006): test the resolved path too.
+        if _in_protected_folder(resolved):
+            return RiskTier.HIGH_RISK
+
         # 3. Path is outside workspace root:
         # In SYSTEM mode, non-critical paths are LOW_RISK
         if chat_mode == ChatMode.SYSTEM:
@@ -448,6 +482,7 @@ def evaluate_launch_app_risk(name_or_path: str) -> tuple[RiskTier, Optional[str]
     LOW_RISK. Confirmation stays for anything that is really "run this file": an explicit path,
     a script (.cmd/.bat/.ps1/.vbs), or an executable under Downloads or a temp folder.
     """
+    from app.agent.tools import app_control
     from app.agent.tools.app_control import APP_ALIASES, URI_APPS, resolve_executable, is_uri_or_shortcut
 
     raw = (name_or_path or "").strip().strip("'\"")
@@ -473,13 +508,19 @@ def evaluate_launch_app_risk(name_or_path: str) -> tuple[RiskTier, Optional[str]
         scheme = target_l.split(":", 1)[0] if ":" in target_l and not target_l.endswith((".lnk", ".url", ".appref-ms")) else ""
         if scheme and scheme not in {"shell"} | {v.split(":", 1)[0].lower() for v in URI_APPS.values()}:
             return RiskTier.CONFIRMATION_REQUIRED, f"Opens the '{scheme}:' link handler on your PC."
+        if not scheme and target != app_control.find_start_menu_shortcut(raw):
+            # A .lnk/.url found as a file (the backend's own folder, the workspace): it runs whatever it
+            # points at, and write_file can make one (audit F-009).
+            return RiskTier.CONFIRMATION_REQUIRED, f"Opens the shortcut file {target}."
         return RiskTier.LOW_RISK, "Installed application opened via the Start Menu or a system URI."
     # Raw strings: as plain literals "\temp\\" held a tab and "\appdata" a bell, so this never matched.
     if any(marker in target_l for marker in (r"\downloads" "\\", r"\temp" "\\", r"\tmp" "\\")):
         return RiskTier.CONFIRMATION_REQUIRED, "Executable lives in a downloads or temp folder."
     if target_l.endswith((".cmd", ".bat", ".ps1", ".vbs")):
         return RiskTier.CONFIRMATION_REQUIRED, "Target is a script."
-    return RiskTier.LOW_RISK, "Installed application on PATH."
+    # Any other program on PATH or in the working folder (shutdown, mshta, rundll32...) asks: it runs
+    # with no arguments chosen by the user, and some act at once (audit F-009).
+    return RiskTier.CONFIRMATION_REQUIRED, f"Runs {target}."
 
 
 def evaluate_kill_process_risk(pid_or_name: Any) -> tuple[RiskTier, Optional[str]]:

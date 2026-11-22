@@ -59,6 +59,13 @@ _lock = threading.Lock()
 _outside_files: dict[str, set[str]] = {}  # session -> resolved paths Jarvis wrote while tainted
 _parked: dict[str, tuple[str, float]] = {}  # session -> (source, expiry) across an approval pause
 PARK_SECONDS = 120.0  # a little over the 90 s approval window
+PARK_MARGIN = 30.0
+
+
+def park_seconds(ask_timeout: float) -> float:
+    """How long a paused turn waits: as long as its approval stays valid (a phone's ask lasts 600 s;
+    a 0 timeout never expires), plus a margin. A shorter park re-ran the turn untainted (audit F-005)."""
+    return float("inf") if ask_timeout <= 0 else ask_timeout + PARK_MARGIN
 
 
 def _resolve(path: str, workspace_path: Optional[str]) -> Optional[Path]:
@@ -118,12 +125,12 @@ def note_write(tool: str, args: dict[str, Any], ctx: dict[str, Any], tainted_by:
             _outside_files.setdefault(str(ctx.get("session_id") or ""), set()).add(str(resolved))
 
 
-def park(session_id: str, tainted_by: Optional[str]) -> None:
+def park(session_id: str, tainted_by: Optional[str], seconds: Optional[float] = None) -> None:
     """A tainted turn paused for approval: the approval arrives as a new request (the client
     re-sends the message with the approved ids), and that continuation must stay tainted."""
     if tainted_by:
         with _lock:
-            _parked[session_id] = (tainted_by, time.monotonic() + PARK_SECONDS)
+            _parked[session_id] = (tainted_by, time.monotonic() + (PARK_SECONDS if seconds is None else seconds))
 
 
 def resume(session_id: str) -> Optional[str]:

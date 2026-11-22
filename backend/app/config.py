@@ -125,9 +125,12 @@ class Settings(BaseSettings):
         default_factory=lambda: [
             "http://localhost:8000",
             "http://127.0.0.1:8000",
-            "vscode-webview://*"
         ],
         alias="ALLOWED_CORS_ORIGINS"
+    )
+    # Host header names the desktop port answers (app/api_token.py; blocks DNS rebinding, audit F-007).
+    allowed_hosts: list[str] = Field(
+        default_factory=lambda: ["127.0.0.1", "localhost", "[::1]"], alias="ALLOWED_HOSTS"
     )
     max_upload_size_mb: int = Field(default=50, alias="MAX_UPLOAD_SIZE_MB")
 
@@ -201,6 +204,9 @@ class Settings(BaseSettings):
     # How long an unanswered CONFIRMATION_REQUIRED ask stays valid. When it lapses Jarvis says
     # so (through the awareness monitor) and a late "yes" is refused and re-asked. 0 = never.
     confirmation_timeout_seconds: float = Field(default=90.0, alias="CONFIRMATION_TIMEOUT_SECONDS")
+    # chat_mode=SYSTEM (writes anywhere outside the protected folders without asking) is honoured only
+    # when this is on. No client sends it; a request asking for it gets WORKSPACE (audit F-006).
+    system_mode_enabled: bool = Field(default=False, alias="SYSTEM_MODE_ENABLED")
 
     # Spoken replies (/api/voice/say). "kokoro" = Kokoro-82M on the CPU, fully local (default);
     # "edge" = Microsoft's edge-tts cloud voices. With kokoro selected and its files missing,
