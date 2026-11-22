@@ -280,6 +280,10 @@ class VoiceModeController:
                 # on the CPU and it only takes VRAM at the end, long after the 9B is gone.
                 # (In series, 2026-10-04: swap 18 s + Laya 38 s + Whisper 6 s = 64 s.)
                 laya_task = asyncio.create_task(asyncio.to_thread(self._laya().ensure_running))
+                # Kokoro loads on first use (not at startup since 2026-11-22); voice mode will speak soon.
+                from app.main import synthesizer
+                if synthesizer.active_backend == "kokoro":
+                    asyncio.get_running_loop().run_in_executor(None, synthesizer.kokoro.warm_up)
                 try:
                     async with governor.activity(ActivityType.MODEL_LOADING, label="voice mode: fast"):
                         ok = await get_runtime_process_manager().switch_model("fast")

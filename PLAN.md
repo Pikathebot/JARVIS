@@ -3600,3 +3600,12 @@ Three things are worth taking. Re-implement the idea, don't copy code: isair's l
   no fit for 8 GB); isair's LLM intent judge (an extra model call per utterance; the wake word and `command_brain` cover it).
   Worth a later look: OpenJarvis trace/eval design against our eval harness.
 - Not verified: only READMEs and a skim of the files above; neither project's tests were run.
+
+### 4.40 Idle memory: OpenBLAS reservation and Kokoro at startup (2026-11-22) -- built, measured
+Idle Jarvis (no model) committed ~1.66 GB: backend 1,262 MB private / 524 MB working set. ~740 MB was numpy's OpenBLAS
+reserving ~26 MB per thread (28 threads), never touched; ~350 MB was Kokoro, warmed 8 s after every start.
+- `app/__init__.py` sets `OPENBLAS_NUM_THREADS=1` before numpy loads (numpy alone: 757 -> 18 MB).
+- Kokoro is no longer warmed at startup: it loads on the first spoken reply (~5 s cold vs ~1 s warm) or in the
+  background when voice mode turns on (`voice_mode.enable`).
+- Measured after restart: backend 110 MB private / 132 MB WS; total idle ~470 MB committed. `Jarvis.App` (~350 MB) is
+  now the biggest part, not looked at. **Unverified on device:** first spoken reply / voice-mode warm-up of Kokoro.

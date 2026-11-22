@@ -8,7 +8,7 @@ stays with the language model) and about 0.4 GB of system RAM once loaded.
 Measured on the i7-14700HX with ``kokoro-v1.0.onnx`` (fp32): a 4.3 s sentence synthesises in
 ~2.4 s, i.e. real-time factor ~0.56. The int8 file is 5x *slower* on this CPU (no fast int8
 kernels on that path), so fp32 is the one to ship. First call after loading costs a few extra
-seconds of warm-up, which ``warm_up`` takes at startup rather than on the first spoken reply.
+seconds of warm-up, which ``warm_up`` takes when voice mode turns on (not at startup: ~350 MB held).
 
 Files live in ``models/tts/kokoro/`` (gitignored, like every model):
 ``kokoro-v1.0.onnx`` and ``voices-v1.0.bin`` from
