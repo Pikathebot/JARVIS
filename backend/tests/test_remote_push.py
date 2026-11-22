@@ -136,3 +136,30 @@ def test_push_endpoints_work_for_a_paired_device_only(devices, monkeypatch):
     assert client.delete("/api/remote/push").json() == {"notifications": False}
     assert devices.push_targets() == []
     assert len(client.get("/api/remote/push/key").json()["public_key"]) == 87
+
+
+# --- an approval a phone's turn is waiting on (PLAN 4.36) ---
+
+def test_an_approval_buzzes_even_at_the_desk(devices):
+    devices.set_push(_paired(devices)["id"], SUB)
+    sent = []
+    pusher, _ = _pusher(devices, idle=0.0, sent=sent)
+    pusher.approval(["change lonely_analysis.md"])
+    assert sent == [(SUB, {"title": "Jarvis needs your OK", "body": "change lonely_analysis.md",
+                           "tag": "approval", "severity": "warning"})]
+
+
+def test_only_a_still_open_approval_is_pushed(monkeypatch):
+    from app.agent import confirmations
+
+    registry = confirmations.ConfirmationRegistry(timeout_seconds=60.0)
+    registry.ask("s", [{"action_id": "act_a", "tool": "write_file", "args": {"file_path": "a.md"}},
+                       {"action_id": "act_b", "tool": "write_file", "args": {"file_path": "b.md"}}])
+    registry.resolve(["act_b"])  # answered in time: no buzz for it
+    monkeypatch.setattr(confirmations, "get_confirmation_registry", lambda: registry)
+    pushed, done = [], threading.Event()
+    monkeypatch.setattr(remote_push.RemotePusher, "approval",
+                        lambda self, descriptions: (pushed.append(descriptions), done.set()))
+    remote_push.push_if_unanswered(["act_a", "act_b"], delay=0.01)
+    assert done.wait(5)
+    assert len(pushed) == 1 and len(pushed[0]) == 1 and "a.md" in pushed[0][0]

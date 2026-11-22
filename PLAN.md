@@ -3471,6 +3471,76 @@ record is in `docs/MILESTONES.md`. Still open:
   pile up. Delete them with the chat?
 - Approvals still expire after 90 s: a card brought back later than that is refused when approved.
 
+### 4.36 Spark overthinks; long reviews lost in thinking (raised by the user 2026-11-09) -- skill built, cheap fix proposed
+**Seen (chat `jarvis-thread`, 11-09 16:00, msgs 7336-7343):** asked to proofread a 22-page PDF into an .md table, Spark read
+it all, then did the whole review inside its thinking (~15k chars), hit the 4096-token `--reasoning-budget` at ch. 8 of 20,
+called `read_artifact` with an invented id, restarted from page 1 in the next round's thinking, was cut again at ch. 9, and
+answered with a summary instead of the file.
+- **Built:** `skills/long_review.md` (triggers: proofread, grammar, punctuation, review this pdf/book, each chapter ...):
+  one whole-document `read_file`, then the report in 4 page-range parts (`write_file`, then 3 `patch_file` calls on a
+  `<!-- more -->` marker; no append tool exists) -- sized to the 5 tool rounds a turn allows. Short thinking per part. Your 11-09 message matches it; ~1.2k chars per matched turn. Only the
+  current message is matched, so a follow-up like "re-read those sections" gets no skill. **Unverified on device.**
+- **Cheap fix, proposed, not built:** Spark's card (XHToken/Spark-X2.6-4B) has `reasoning_effort` low/high via
+  `chat_template_kwargs` (the GGUF's template supports it; default high; low = -22% length, -1.7 pts). Its sampling is
+  temp 1.0, top_p 0.95, top_k off, presence 0 -- Jarvis sends Qwen3.5's (0.7/0.8/20/1.5) to every model. Next: add
+  `"reasoning_effort":"low"` to `LLAMA_CHAT_TEMPLATE_KWARGS`, per-model sampling, measure on the eval; later, pick
+  none/low/high per turn from the router verdict. Astra's Qwen3.5-0.8B weight edit is model-specific; not portable.
+- **Built 11-09 (user: "Yes, add it"):** msg 7342 claimed "I have written the detailed report to
+  lonely_analysis.md" -- no file. The turn ran out of its 5 tool rounds (log: "Max tool iterations reached (5)"), and
+  the out-of-rounds final answer (`orchestrator.py` ~2450-2490) skips `unbacked_claims`, which does flag this reply.
+  Now the out-of-rounds answer runs `unbacked_claims` too; on a hit it asks once without tools (`nudge_unbacked_claim`)
+  and appends that reply after the claim (stream + history; net `claim-checked`). Tests in `test_loop_guard.py`.
+  **Unverified on device.**
+- **Device run 11-09 16:35 ("Start the book review from the first", msgs 7347-7353):** the skill did **not** load ("book
+  review" was not a trigger; added `book review`, `pdf review`, `review the book`). Spark read 4 ranges, then spent
+  6.4 min writing one `write_file` with the whole report; it arrived with empty arguments (most likely cut by the
+  8192-token reply cap, `LLAMA_MAX_TOKENS`), then rounds ran out. The out-of-rounds claim check **fired on device**
+  and the reply ended "I have not completed the full book review; the analysis file was not written" (logged label
+  'the app', not 'the file' -- harmless, the note still went back). The chat answer itself stopped at page 7 (same cap).
+  Each `read_file` paused for an approval (`workspace_path` was `C:\Users\lathu`, the PDF is under `backend/workspace`).
+- **Built 11-09: a call being written shows.** The backend already streamed `tool_draft`, but `Jarvis.App` never
+  subscribed. Now both stream paths (`ChatViewModel.cs`, `.Thread.cs`) call `ChatMessage.AppendToolDraft`, and the
+  live Thinking line reads "Writing write_file · 12,400 characters…" until the tool row appears (the narrator can't
+  overwrite it; a call with no thinking first opens its own line). Checked: llama-server streams Spark's arguments
+  token by token. `Jarvis.Core.Tests` 42/42 (3 new in `ToolDraftTests.cs`); App compiles (built to a scratch folder
+  while Jarvis ran). Design System Thinking spec updated (v54). **Not seen in the app yet** (needs a rebuild).
+- **Built 11-09 (user: "build it"), the iPad lost a reply:** the user switched apps while Spark wrote a 4.5-min
+  `write_file`; iPadOS suspended the page, its stream was cut, and the approval asked at 17:11 lapsed unseen after 90 s.
+  Now: an ask from a phone/iPad turn lasts `REMOTE_CONFIRMATION_TIMEOUT_SECONDS` (600; `ConfirmationRegistry.ask`
+  takes `timeout_seconds`), each pending item carries `seconds_remaining` (the card's countdown uses it); still open
+  after 20 s it is pushed to every subscribed device, away or not (`remote_push.push_if_unanswered`,
+  `RemotePusher.approval`); on return / reopen the app shows waiting asks no card shows (`restoreApprovals` in
+  `static/m/app.js`, v5, shell v7); the dropped-stream line no longer blames sleep. Tests: `test_remote_push.py` +2,
+  `test_confirmations.py` +1. **Unverified on device.**
+- **Skill fix 11-09:** a whole-PDF read came back "truncated": `TOOL_RESULT_MAX_CHARS` 12,000 vs this PDF's 18,844
+  (the middle third was dropped). `long_review` now reads in halves (1-220, then the rest: 9.2k / 9.8k chars) with a
+  write after each: 4 rounds.
+- **Built 11-09 (user: "build the fix"), a phone's turn outlives its connection:** the 17:27 review (skill loaded, read
+  1-220 as told) died at 17:31:28 with no error: 26 s with nothing sent while llama-server processed the prompt, the
+  iPad's stream was cut (the user had not switched apps), and a turn was its response generator, so it was closed.
+  Now a remote turn runs as a task (`_detached_turn` in `main.py`), the response relays it with `: keep-alive` every
+  10 s, a new phone message cancels one still running, and Stop is `POST /api/thread/stop` (remote route; the app calls
+  it before aborting). The app catches up when its own turn ends on the live relay (`onLiveFrame`, v6, shell v8).
+  Desktop turns unchanged. Tests: `test_remote.py` +3. Also seen: 17:31:50 the governor found Spark paged out of VRAM
+  (1854 of 3979 MiB resident) and reloaded it (8 s with no model; cause unknown). **Unverified on device.**
+- **Built 11-09 (user: "fix that"), a call cut off at the reply cap:** twice Spark wrote the whole report into one
+  `write_file` (4.5 and 6.5 min) and it arrived with `{}` arguments: unfinished JSON at `LLAMA_MAX_TOKENS` 8192 (inferred
+  from the timing; payload dump was off), then "Field required" -- and the gate even asked to approve it. Now the
+  provider marks unparseable arguments `cut_off` (their length), and the loop sends the call back before the gate:
+  "cut off at the reply length limit after N characters... write the first part, then patch_file" (net `cut-off`).
+  Skills may set `rounds:` in frontmatter (`SkillMetadata.rounds`); `long_review` has 9 and at most 30 rows per call.
+  Tests: `test_loop_guard.py` +2. Full suite 1718 pass. **Unverified on device.**
+- Claude's own review of the book: `backend/workspace/files/lonely-review-claude.md` (127 errors, 23 better-reading
+  lines, located by page and line; the Spark assessment is in the chat, not the file).
+- **18:18 crash, then handoff (11-09 evening):** llama-server died (0xc0000409, "ReadError" in the chat) on low memory: AppXSvc held
+  16.3 GB commit after ~7,900 PythonManager (`py.exe` package) events today (memory note `appxsvc_python_manager_leak`). Before
+  it died, the 18:16 run read the book in 4 parts of ~100 lines (no truncation) and was writing. User rebooting.
+  **Next:** check RAM after the reboot; rerun the review from the iPad (new topic, full path in the message) and read the session
+  for the skill, the cut-off send-back and the iPad approvals; then ask to commit this whole 4.36 batch (uncommitted).
+  **Open:** skill stays on for a task's follow-ups; the Freeform workspace (`C:\Users\lathu`) makes every read under
+  `backend/workspace/files` ask approval; what launches `py.exe` so often; the launcher re-registers the AppX package each
+  start; the cheap Spark fix (`reasoning_effort` low + Spark's own sampling) and per-turn effort are still only proposed.
+
 ### 4.37 Fable audit, Phase 1: permission-gate bypasses (2026-11-10) -- built, test-verified
 Audit: `fable-report/JARVIS_AUDIT.md`. Phase 1 = F-001..F-004, each reproduced by a probe before the fix.
 - **F-001** `execute_command` "safe" commands: every argument must be plain (`_is_plain_arg` in `permissions.py`: no
@@ -3510,3 +3580,23 @@ Audit: `fable-report/JARVIS_AUDIT.md`. Phase 1 = F-001..F-004, each reproduced b
   **Next:** Phase 3 (F-008 tool executor/bounded tools, F-011 gate off the event loop, F-013 uploads, F-012 sessions,
   F-010 MCP client, F-014 per-session lock).
 
+### 4.39 What to take from isair/jarvis and open-jarvis/OpenJarvis (read 2026-11-11) -- QUEUED, nothing built
+Read shallow clones of both and compared with our backend. Most of it we already do better (our `fetch_url` resolves DNS and
+blocks redirects into the LAN, stricter than OpenJarvis `ssrf.py`; taint tracking beats its regex `injection_scanner.py`).
+Three things are worth taking. Re-implement the idea, don't copy code: isair's license shows as "Other", unread.
+- **A. Secret scrubbing** (isair `src/jarvis/utils/redact.py`, ~70 lines, deterministic, no model). `grep` finds no
+  redaction anywhere in `backend/app`, so a key or token in a tool result, an email or a paste reaches model context,
+  SQLite memory and `training_log.jsonl`. Mask: provider-shaped keys, auth headers, JWTs, card numbers, long hex ids,
+  contextual 6-digit codes, `user:pass@` in URLs. Wire into `training_log.py` (before the Ornith upload), `memory_capture.py`
+  and tool output. Tests first. **Done =** a planted key never appears in the DB, the log or the next prompt. **First pick.**
+- **B. Echo detection for voice** (isair `listening/echo_detection.py`: fuzzy-match what the mic heard against what TTS
+  just said, strip leading echo, salvage the tail). `voice/session.py` has a SPEAKING state and barge-in rules but nothing
+  that compares heard text with spoken text. Needs `rapidfuzz`. **Only if the user has seen Jarvis answer its own voice**
+  (asked 2026-11-11, no answer yet).
+- **C. Recall gate** (isair `memory/recall_gate.py`: skip memory lookup when a tool already ran in the hot window and >=50%
+  of the query's content words appear in it). Our `should_retrieve` already gates RAG, so the gain is small. Only if
+  retrieval latency is a complaint.
+- **Skipped on purpose:** OpenJarvis learning loop, energy/FLOPs telemetry, Rust extension, WASM sandbox (research stack,
+  no fit for 8 GB); isair's LLM intent judge (an extra model call per utterance; the wake word and `command_brain` cover it).
+  Worth a later look: OpenJarvis trace/eval design against our eval harness.
+- Not verified: only READMEs and a skim of the files above; neither project's tests were run.

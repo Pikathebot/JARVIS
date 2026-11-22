@@ -1470,7 +1470,51 @@ async def chat_stream(request: ChatRequest, http_request: Request):
             game_mode.drop_after_turn()  # a stopped or failed turn asks for nothing
             publish("turn_end", {})  # also when the sender stopped it (the generator is closed)
 
+    if remote:
+        return StreamingResponse(_detached_turn(event_generator()), media_type="text/event-stream")
     return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
+# A phone's turn outlives its connection (PLAN 4.36): iPadOS cut a stream that sat 26 s with nothing
+# sent, and the turn died with it (2026-11-09, mid book review). It runs as a task; the response only
+# relays it, with a keep-alive while it is quiet; Stop is POST /api/thread/stop.
+REMOTE_KEEPALIVE_SECONDS = 10.0
+_remote_turn_task: Optional[asyncio.Task] = None
+
+
+async def _detached_turn(events: Any):
+    global _remote_turn_task
+    if _remote_turn_task is not None and not _remote_turn_task.done():
+        _remote_turn_task.cancel()  # a new message from the phone replaces a turn still running
+    queue: asyncio.Queue = asyncio.Queue()
+
+    async def run() -> None:
+        try:
+            async for chunk in events:
+                queue.put_nowait(chunk)
+        finally:
+            queue.put_nowait(None)
+
+    _remote_turn_task = asyncio.create_task(run())
+    while True:
+        try:
+            chunk = await asyncio.wait_for(queue.get(), REMOTE_KEEPALIVE_SECONDS)
+        except asyncio.TimeoutError:
+            yield ": keep-alive\n\n"
+            continue
+        if chunk is None:
+            return
+        yield chunk
+
+
+@app.post("/api/thread/stop")
+async def stop_thread_turn() -> dict[str, Any]:
+    """The phone's Stop button: its turn no longer ends when its connection does."""
+    task = _remote_turn_task
+    stopped = task is not None and not task.done()
+    if stopped:
+        task.cancel()
+    return {"stopped": stopped}
 
 
 if __name__ == "__main__":

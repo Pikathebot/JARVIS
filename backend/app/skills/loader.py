@@ -35,6 +35,7 @@ class SkillMetadata:
     tools: list[str] = field(default_factory=list)
     category: str = "general"
     file_path: str = ""
+    rounds: int = 0  # tool rounds a turn with this skill may take (0 = the default)
 
 
 @dataclass
@@ -49,6 +50,7 @@ class Skill:
     category: str = "general"
     instructions: str = ""
     file_path: str = ""
+    rounds: int = 0
 
 
 class SkillsLoader:
@@ -140,6 +142,7 @@ class SkillsLoader:
             tools=tools if isinstance(tools, list) else [str(tools)],
             category=category,
             file_path=str(file_path),
+            rounds=int(meta["rounds"]) if str(meta.get("rounds", "")).isdigit() else 0,
         )
 
     def _scan_skill_paths(self) -> list[Path]:
@@ -278,6 +281,7 @@ class SkillsLoader:
             category=meta.category,
             instructions=instructions,
             file_path=str(file_path),
+            rounds=meta.rounds,
         )
 
     def load_skills(self) -> dict[str, Skill]:

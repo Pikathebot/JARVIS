@@ -625,10 +625,14 @@ class LlamaCppProvider(ModelProvider):
             for idx in sorted(tool_calls_map.keys()):
                 tc_data = tool_calls_map[idx]
                 raw_args_str = "".join(tc_data["args_chunks"])
+                cut_off = 0
                 try:
                     parsed_args = json.loads(raw_args_str) if raw_args_str.strip() else {}
                 except Exception:
                     parsed_args = {}
+                    # Unfinished JSON: the reply hit its length cap mid-call (2026-11-09, a whole
+                    # book report in one write_file). The orchestrator sends it back, not the gate.
+                    cut_off = len(raw_args_str)
 
                 complete_call = {
                     "id": tc_data["id"],
@@ -638,6 +642,8 @@ class LlamaCppProvider(ModelProvider):
                         "arguments": parsed_args
                     }
                 }
+                if cut_off:
+                    complete_call["cut_off"] = cut_off
                 final_tool_calls.append(complete_call)
                 yield {"event": "tool_call", "tool_call": complete_call}
 

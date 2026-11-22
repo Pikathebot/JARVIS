@@ -215,6 +215,7 @@ REMOTE_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (m, re.compile(p)) for m, p in (
         ("POST", r"/chat/stream"),
         ("GET", r"/api/thread/(episodes|messages|head|live)"),
+        ("POST", r"/api/thread/stop"),  # its turn outlives the connection, so Stop is a call (PLAN 4.36)
         ("GET", r"/api/confirmations"),
         ("POST", r"/api/confirmations/act_[0-9a-f]+/deny"),
         ("GET", r"/governor/status"),

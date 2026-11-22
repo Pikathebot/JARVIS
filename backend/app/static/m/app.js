@@ -460,6 +460,7 @@ let streaming = null;              // AbortController while a turn streams
 let newTopic = false;
 let lastPrompt = "";
 let confirmTimeout = 90;
+const shownApprovals = new Set();  // action ids with a card on screen, so a return does not draw them twice
 
 const input = $("input");
 function autosize() { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 160)}px`; }
@@ -499,7 +500,8 @@ function sendMessage(text, spoken = false) {
 
 $("composer").addEventListener("submit", (e) => {
   e.preventDefault();
-  if (streaming) { streaming.abort(); return; }
+  // The turn runs on in the PC when the connection drops, so Stop has to say so (PLAN 4.36).
+  if (streaming) { api("/api/thread/stop", { method: "POST" }).catch(() => {}); streaming.abort(); return; }
   const text = input.value.trim();
   if (!text) return;
   input.value = ""; autosize();
@@ -771,7 +773,7 @@ async function runTurn(message, approvedIds, spoken = false) {
     if (e instanceof Unpaired) { showPairing("This device was removed on your PC. Pair it again."); return; }
     if (e.name === "AbortError") { turn.col.append(el("div", "touch-footnote meta", "Stopped")); return; }
     setOffline(true);
-    turn.col.append(el("div", "touch-footnote failed", "The reply didn't come through. Your PC may have gone to sleep."));
+    turn.col.append(el("div", "touch-footnote failed", "Lost the connection to your PC (the app was in the background, or the PC is asleep). Jarvis keeps working: its reply and anything it asks show here when it's done."));
   } finally {
     view.finish();
     streaming = null; setStreaming(false);
@@ -785,7 +787,12 @@ async function runTurn(message, approvedIds, spoken = false) {
 const liveTurns = new Map();       // turn id -> turnView, for turns another device is running now
 
 function onLiveFrame(ev, d) {
-  if (ev === "ready" || d._origin === CLIENT_ID) return;
+  if (ev === "ready") return;
+  if (d._origin === CLIENT_ID) {
+    // Our own turn, still running on the PC after our stream was cut: show where it got to.
+    if (!streaming && (ev === "turn_end" || ev === "confirmation_required")) catchUp().then(restoreApprovals);
+    return;
+  }
   if (ev === "turn_start") {
     if (!d.resumed) {  // an approval's resume re-sends the prompt: the bubble is already there
       const d0 = dayLabel(Date.now() / 1000);
@@ -861,6 +868,7 @@ function approvalTitle(p) {
 function showApproval(turn, pending) {
   if (!pending.length) return;
   const ids = pending.map((p) => p.action_id);
+  ids.forEach((id) => shownApprovals.add(id));
   const card = el("div", "card");
   for (const p of pending) {
     const hd = el("div", "hd");
@@ -879,7 +887,8 @@ function showApproval(turn, pending) {
   turn.col.append(card);
   toBottom();
 
-  const until = Date.now() + confirmTimeout * 1000;
+  // A phone's ask waits longer than the desktop default: the backend says how long is left.
+  const until = Date.now() + (pending[0].seconds_remaining ?? confirmTimeout) * 1000;
   const tick = () => {
     const left = Math.max(0, Math.round((until - Date.now()) / 1000));
     if (left > 0) { exp.textContent = `Expires in ${left} s`; return; }
@@ -1110,6 +1119,7 @@ async function start() {
     const conf = await getJson("/api/confirmations?session_id=jarvis-thread");
     confirmTimeout = conf.timeout_seconds || confirmTimeout;
     setOffline(false);
+    await restoreApprovals();
   } catch (e) {
     if (e instanceof Unpaired) return showPairing();
     setOffline(true);
@@ -1120,8 +1130,25 @@ async function start() {
   statusTimer = setInterval(pollStatus, STATUS_EVERY_MS);
 }
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && token && !$("app").hidden && !streaming) { pollStatus(); connectLive(); if (offline) start(); }
+  if (!document.hidden && token && !$("app").hidden && !streaming) {
+    pollStatus(); connectLive(); if (offline) start();
+    catchUp().then(restoreApprovals);
+  }
 });
+
+/** Approvals still waiting that no card on screen shows -- asked while the app was in the background
+    and its stream was cut (2026-11-09: a write_file ask lapsed unseen). Answerable here as usual. */
+async function restoreApprovals() {
+  try {
+    const conf = await getJson("/api/confirmations?session_id=jarvis-thread");
+    const missing = (conf.pending || []).filter((p) => !shownApprovals.has(p.action_id) && p.seconds_remaining > 0);
+    if (!missing.length) return;
+    const turn = assistantTurn();
+    transcript.append(turn.node);
+    turn.text.remove();
+    showApproval(turn, missing);
+  } catch { /* offline: the banner says so */ }
+}
 
 // A QR from desktop Settings opens /m/#pair=<code>: pair at once, then drop the code from the URL.
 async function pairFromHash() {

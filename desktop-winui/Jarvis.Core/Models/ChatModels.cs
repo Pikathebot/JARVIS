@@ -185,10 +185,29 @@ public partial class ChatMessage : ObservableObject
         open.Text += delta;
     }
 
-    /// <summary>The narrator's line for the stretch being thought now.</summary>
+    private string? _draftTool;
+    private int _draftChars;
+
+    /// <summary>A tool call's arguments streaming in (tool_draft). The live line says which tool and how much
+    /// is written: a call that carries a whole report took 6 minutes with nothing on screen (PLAN 4.36).</summary>
+    public void AppendToolDraft(string tool, string delta)
+    {
+        if (string.IsNullOrEmpty(delta)) return;
+        if (Thinking.Count == 0 || !Thinking[^1].IsActive)
+        {
+            Thinking.Add(new ThinkingSegment { BeforeStep = ToolSteps.Count, IsActive = true });
+            TraceVersion++;
+        }
+        if (_draftTool != tool) _draftChars = 0;
+        _draftTool = tool;
+        _draftChars += delta.Length;
+        Thinking[^1].Status = $"Writing {tool} · {_draftChars:N0} characters";
+    }
+
+    /// <summary>The narrator's line for the stretch being thought now (not over a call being written).</summary>
     public void SetThinkingStatus(string text)
     {
-        if (Thinking.Count > 0 && Thinking[^1].IsActive && !string.IsNullOrWhiteSpace(text))
+        if (_draftTool is null && Thinking.Count > 0 && Thinking[^1].IsActive && !string.IsNullOrWhiteSpace(text))
         {
             Thinking[^1].Status = text;
         }
@@ -202,6 +221,7 @@ public partial class ChatMessage : ObservableObject
 
     public void StartToolStep(ToolStep step)
     {
+        _draftTool = null;
         EndThinking();
         ToolSteps.Add(step);
         TraceVersion++;

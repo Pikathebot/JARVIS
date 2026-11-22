@@ -391,6 +391,12 @@ _NUDGE_THINKING_LOOP = (
     "needs; if it is unclear what they mean, ask them.)"
 )
 # The final answer was still a call, twice: say so plainly rather than show the call.
+_NUDGE_CUT_OFF = (
+    "Your {tool} call was cut off at the reply length limit after {chars:,} characters, so it did not run "
+    "and nothing was saved. Write less per call: make the call now with only the first part (about 30 "
+    "rows or 3,000 words at most), then add the rest with patch_file, one part per call."
+)
+_NUDGE_UNRUN_CLAIM_FALLBACK ="Correction: I haven't actually done that -- nothing in this turn made that change."
 _STUCK_REPLY = (
     "I got stuck repeating the same step, so I stopped there. Tell me what to try next, or ask "
     "again a different way."
@@ -1690,6 +1696,8 @@ class AgentOrchestrator:
         # 1. Match skills, then pick the tools for this turn: routing needs to know them.
         matched_skills = self.skills_loader.match_skills(user_message)
         active_skill_names = [s.name for s in matched_skills]
+        # A skill that works in parts (long_review: read, write, read, write...) may need more rounds.
+        max_iterations = max([max_iterations] + [getattr(s, "rounds", 0) for s in matched_skills])
         skill_prompt_injection = self.skills_loader.build_skill_prompt_injection(matched_skills)
         base_system_prompt = system_prompt or build_system_prompt()
         recent_objects.begin_turn(session_id)
@@ -2325,6 +2333,19 @@ class AgentOrchestrator:
                     "args": fn_args
                 })
 
+            # A call cut off at the reply's length cap is unfinished JSON: it can't run, and the gate
+            # shouldn't ask about it. Say so plainly, so the model writes less per call. 2026-11-09:
+            # a whole book report in one write_file came back empty twice ("Field required").
+            cut = next((tc for tc in tool_calls if tc.get("cut_off")), None)
+            if cut is not None and not replaying:
+                name = cut.get("function", {}).get("name", "the tool")
+                note = _NUDGE_CUT_OFF.format(tool=name, chars=cut["cut_off"])
+                logger.info("Model '%s' was cut off mid-call (%s, %d chars); sending it back.", model, name, cut["cut_off"])
+                metrics.send_back("cut-off", content, note)
+                messages.append({"role": "assistant", "content": content or ""})
+                messages.append({"role": "user", "content": note})
+                continue
+
             duplicate_detected = False
             for tc in normalized_tool_calls:
                 if call_history.is_duplicate(tc["name"], tc["args"]):
@@ -2365,8 +2386,17 @@ class AgentOrchestrator:
                     for p in batch_result.pending_confirmations
                 ]
                 registry = get_confirmation_registry()
-                registry.ask(session_id, pending_list)
-                park_for = taint.park_seconds(registry.timeout_seconds)
+                from app.remote import remote_turn
+                from_phone = remote_turn()
+                ask_timeout = settings.remote_confirmation_timeout_seconds if from_phone else registry.timeout_seconds
+                asked = registry.ask(session_id, pending_list, timeout_seconds=ask_timeout)
+                park_for = taint.park_seconds(ask_timeout)
+                for item, entry in zip(pending_list, asked):
+                    item["seconds_remaining"] = entry.to_dict()["seconds_remaining"]
+                if from_phone:
+                    # Switching apps suspends the phone's page: buzz it if the ask is still open shortly.
+                    from app.remote_push import push_if_unanswered
+                    push_if_unanswered([e.action_id for e in asked])
                 taint.park(session_id, tainted_by, seconds=park_for)
                 # The client shows `response` in place of what streamed: keep what the model already
                 # wrote this turn (on device a whole summary vanished behind the approval card).
@@ -2507,6 +2537,19 @@ class AgentOrchestrator:
                 content = "".join(reasoning_parts).strip() if not again and not replaced else _STUCK_REPLY
             if not replaced:
                 yield {"event": "token", "data": {"delta": content}}
+        # No rounds left to send a claim back for its call, so ask once, without tools, for what really
+        # happened and add it after the claim. 2026-11-09 Spark: "I have written the detailed report to
+        # lonely_analysis.md" after only reads; no file existed (PLAN 4.36).
+        if tools and content.strip() and (unbacked := unbacked_claims(content, tools_used)):
+            note = nudge_unbacked_claim(unbacked, [])
+            metrics.send_back("claim-checked", content, note)
+            logger.info("Model '%s' claimed %s in its out-of-rounds answer; asking for a correction.", model, unbacked)
+            fix = await provider.chat(model=model, profile=profile, thinking=False, messages=messages + [
+                {"role": "assistant", "content": content}, {"role": "user", "content": note}])
+            fix = (fix.get("message", {}).get("content", "") or "").strip() or _NUDGE_UNRUN_CLAIM_FALLBACK
+            if not replaced:
+                yield {"event": "token", "data": {"delta": "\n\n" + fix}}
+            content = f"{content}\n\n{fix}"
         full_reasoning = "".join(reasoning_parts)
         self.memory_store.append_message(
             session_id, role="assistant", content=content, reasoning_content=full_reasoning or None

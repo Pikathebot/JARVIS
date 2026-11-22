@@ -210,3 +210,11 @@ def test_deny_endpoint_drops_a_pending_ask(monkeypatch):
         assert client.post("/api/confirmations/act_1/deny").status_code == 200
         assert client.post("/api/confirmations/act_1/deny").status_code == 404
         assert client.get("/api/confirmations").json()["pending"] == []
+
+
+def test_an_ask_can_wait_longer_than_the_default(registry):
+    # A phone's turn waits longer: switching apps there suspends the page (PLAN 4.36).
+    [entry] = registry.ask("s1", [pending()], now=1000.0, timeout_seconds=600.0)
+    assert entry.expires_at == 1600.0
+    [default] = registry.ask("s1", [pending("act_2")], now=1000.0)
+    assert default.expires_at == 1060.0

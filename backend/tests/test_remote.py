@@ -216,3 +216,53 @@ def test_remote_chat_turn_is_forced_into_the_thread(monkeypatch, devices):
     assert r.status_code == 200 and "event: done" in r.text
     assert seen["session_id"] == THREAD_SESSION_ID and seen["chat_mode"] == "FREEFORM"
     assert seen["project_id"] is None and seen["remote_turn"] is True
+
+
+# --- a phone's turn outlives its connection (PLAN 4.36) ---
+
+import asyncio as _asyncio
+
+
+@pytest.mark.asyncio
+async def test_a_phone_turn_finishes_after_its_stream_is_dropped(monkeypatch):
+    from app import main
+
+    finished = _asyncio.Event()
+
+    async def turn():
+        yield "event: token\ndata: {}\n\n"
+        await _asyncio.sleep(0.05)
+        yield "event: done\ndata: {}\n\n"
+        finished.set()
+
+    relay = main._detached_turn(turn())
+    assert (await relay.__anext__()).startswith("event: token")
+    await relay.aclose()  # the iPad's page was suspended
+    await _asyncio.wait_for(finished.wait(), 2)
+
+
+@pytest.mark.asyncio
+async def test_a_quiet_turn_sends_keep_alives_and_stop_cancels_it(monkeypatch):
+    from app import main
+
+    monkeypatch.setattr(main, "REMOTE_KEEPALIVE_SECONDS", 0.01)
+    cancelled = _asyncio.Event()
+
+    async def turn():
+        try:
+            await _asyncio.sleep(10)  # prompt processing: nothing to send
+            yield "event: done\ndata: {}\n\n"
+        except _asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    relay = main._detached_turn(turn())
+    assert await relay.__anext__() == ": keep-alive\n\n"
+    assert (await main.stop_thread_turn()) == {"stopped": True}
+    await _asyncio.wait_for(cancelled.wait(), 2)
+    await relay.aclose()
+    assert (await main.stop_thread_turn()) == {"stopped": False}
+
+
+def test_stop_is_reachable_from_the_phone():
+    assert remote_route_allowed("POST", "/api/thread/stop")

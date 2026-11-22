@@ -613,6 +613,7 @@ public partial class ChatViewModel : ObservableObject
             OnToken = e => Post(() => AppendToken(e.Delta)),
             OnReasoning = e => Post(() => _streamingMessage?.AppendThinking(e.Delta)),
             OnThinkingStatus = e => Post(() => _streamingMessage?.SetThinkingStatus(e.Text)),
+            OnToolDraft = e => Post(() => _streamingMessage?.AppendToolDraft(e.Tool, e.ArgsDelta)),
             OnCompacted = e => Post(() => { if (_streamingMessage is { } reply) InsertCompacted(e, reply); }),
             OnToolStart = e => Post(() => AddToolStep(e.Tool, e.Args, ToolStatus.Running)),
             OnToolEnd = e => Post(() => CompleteToolStep(e.Tool, e.Status, e.Result)),

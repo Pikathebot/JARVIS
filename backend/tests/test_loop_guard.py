@@ -112,3 +112,55 @@ def test_counts_survive_a_parked_turn():
     assert "twice" in h.hint_for("read_file", "Error: 'y' does not exist.")
     assert h.hint_for("read_file", "x", invalid_args=True) == NEXT_STEP["bad_input"]
 
+
+
+# --- a claim in the out-of-rounds answer (PLAN 4.36) ---
+
+class _RecordingChat(ScriptedProvider):
+    """Also records what the plain completion was sent."""
+
+    async def chat(self, *args, **kwargs):
+        self.calls.append({"chat": True, "messages": [dict(m) for m in kwargs.get("messages", [])]})
+        return {"message": {"role": "assistant", "content": "I haven't written that file."}}
+
+
+@pytest.mark.asyncio
+async def test_an_unbacked_file_claim_after_the_rounds_run_out_is_corrected(tmp_path):
+    # 2026-11-09: out of rounds after reads, Spark said "I have written the detailed report to ..." -- no file existed.
+    claim = "I have written the detailed report to `report.md`."
+    p = _RecordingChat([_call("c1", "web_search", {"query": "a"}), _text_turn(claim)])
+    events = await _run(p, tmp_path, max_iterations=1)
+    done = events[-1]["data"]
+    assert p.calls[-1].get("chat") and "Nothing in this turn changed the file" in p.calls[-1]["messages"][-1]["content"]
+    assert done["response"] == f"{claim}\n\nI haven't written that file."
+    assert "".join(e["data"].get("delta", "") for e in events if e["event"] == "token").endswith("I haven't written that file.")
+    assert "claim-checked" in done["metrics"]["nets"]
+
+
+@pytest.mark.asyncio
+async def test_an_out_of_rounds_answer_without_a_claim_is_left_alone(tmp_path):
+    p = _RecordingChat([_call("c1", "web_search", {"query": "a"}), _text_turn("Game Science made it.")])
+    events = await _run(p, tmp_path, max_iterations=1)
+    assert events[-1]["data"]["response"] == "Game Science made it."
+    assert not any(c.get("chat") for c in p.calls)
+
+
+@pytest.mark.asyncio
+async def test_a_call_cut_off_at_the_length_cap_is_sent_back_not_run(tmp_path):
+    # 2026-11-09: a whole book report in one write_file hit the reply cap and arrived with no arguments.
+    cut = [{"event": "tool_call", "tool_call": {"id": "c1", "type": "function", "cut_off": 31000,
+                                               "function": {"name": "web_search", "arguments": {}}}},
+           {"event": "done", "raw": {"content": "", "reasoning": "", "tool_calls": None}}]
+    p = ScriptedProvider([cut, _text_turn("Done in parts.")])
+    events = await _run(p, tmp_path)
+    assert not [e for e in events if e["event"] in ("tool_start", "confirmation_required")]
+    note = p.calls[1]["messages"][-1]["content"]
+    assert "cut off at the reply length limit after 31,000 characters" in note and "patch_file" in note
+    assert "cut-off" in events[-1]["data"]["metrics"]["nets"]
+
+
+def test_a_skill_can_ask_for_more_rounds():
+    from app.skills.loader import SkillsLoader
+
+    [skill] = SkillsLoader().match_skills("Do the book review of lonely.pdf")
+    assert skill.name == "long_review" and skill.rounds == 9

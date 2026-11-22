@@ -222,3 +222,34 @@ class RemotePusher:
         if sub is None:
             return None
         return self._send(sub, {"title": "Jarvis", "body": "Notifications from your PC work.", "tag": "test"})
+
+    def approval(self, descriptions: list[str]) -> None:
+        """An approval a phone's turn is waiting on: to every device, away or not -- the turn came
+        from one, and switching apps there suspends the page, so its card can't show until it's back."""
+        targets = self._devices().push_targets()
+        if not targets or not descriptions:
+            return
+        message = {"title": "Jarvis needs your OK", "body": "; ".join(descriptions)[:400],
+                   "tag": "approval", "severity": "warning"}
+        self._deliver(targets, message)
+
+
+APPROVAL_PUSH_DELAY_SECONDS = 20.0  # an answer within this needs no buzz: the card was seen
+
+
+def push_if_unanswered(action_ids: list[str], delay: float = APPROVAL_PUSH_DELAY_SECONDS) -> None:
+    """After ``delay``, push the asks among ``action_ids`` that are still waiting (PLAN 4.36)."""
+    def fire() -> None:
+        try:
+            from app.agent.confirmations import get_confirmation_registry
+            from app.remote import get_remote_devices
+
+            registry = get_confirmation_registry()
+            waiting = [e for e in (registry.get(a) for a in action_ids) if e is not None]
+            RemotePusher(get_remote_devices).approval([e.description or e.tool for e in waiting])
+        except Exception as exc:  # a notification must never break a turn
+            logger.warning("Approval push failed: %s", exc)
+
+    timer = threading.Timer(delay, fire)
+    timer.daemon = True
+    timer.start()

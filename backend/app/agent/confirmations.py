@@ -72,12 +72,15 @@ class ConfirmationRegistry:
         session_id: str,
         pending: list[dict[str, Any]],
         now: Optional[float] = None,
+        timeout_seconds: Optional[float] = None,
     ) -> list[PendingConfirmation]:
-        """Record the actions a turn just asked about. Re-asking the same action resets its clock."""
+        """Record the actions a turn just asked about. Re-asking the same action resets its clock.
+        ``timeout_seconds`` overrides the default for this ask (a phone's turn waits longer)."""
         from app.agent.permissions import _describe_pending_action
 
         current = now if now is not None else time.time()
-        deadline = current + self.timeout_seconds if self.timeout_seconds > 0 else float("inf")
+        timeout = self.timeout_seconds if timeout_seconds is None else timeout_seconds
+        deadline = current + timeout if timeout > 0 else float("inf")
         recorded = []
         self.last_ask_was_repeat = False
         for item in pending:

@@ -204,6 +204,9 @@ class Settings(BaseSettings):
     # How long an unanswered CONFIRMATION_REQUIRED ask stays valid. When it lapses Jarvis says
     # so (through the awareness monitor) and a late "yes" is refused and re-asked. 0 = never.
     confirmation_timeout_seconds: float = Field(default=90.0, alias="CONFIRMATION_TIMEOUT_SECONDS")
+    # The same for a turn asked from the phone or iPad: switching apps there suspends the page, so the
+    # card can't be seen until the user is back (2026-11-09: a write_file ask lapsed unseen).
+    remote_confirmation_timeout_seconds: float = Field(default=600.0, alias="REMOTE_CONFIRMATION_TIMEOUT_SECONDS")
     # chat_mode=SYSTEM (writes anywhere outside the protected folders without asking) is honoured only
     # when this is on. No client sends it; a request asking for it gets WORKSPACE (audit F-006).
     system_mode_enabled: bool = Field(default=False, alias="SYSTEM_MODE_ENABLED")
