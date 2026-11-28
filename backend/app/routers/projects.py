@@ -13,8 +13,8 @@ from sqlalchemy import func
 from sqlmodel import Session, col, select
 
 from app.config import settings
-from app.workspaces import jarvis_project_dir, validate_workspace_folder
 from app.database import SessionLocal, get_session
+from app.workspaces import is_external, jarvis_project_dir, validate_workspace_folder
 from app.database.models import Document, Project, Session as DBSession
 
 logger = logging.getLogger("jarvis.routers.projects")
@@ -49,6 +49,7 @@ class ProjectResponse(BaseModel):
     description: Optional[str] = None
     instructions: Optional[str] = None
     workspace_path: Optional[str] = None
+    is_external: bool
     local_folders: list[str] = Field(default_factory=list)
     is_active: bool
     created_at: datetime
@@ -97,6 +98,7 @@ def format_project_response(project: Project) -> ProjectResponse:
         description=project.description,
         instructions=project.instructions,
         workspace_path=project.workspace_path,
+        is_external=is_external(project.workspace_path, project.id),
         local_folders=folders,
         is_active=bool(project.is_active),
         created_at=project.created_at,

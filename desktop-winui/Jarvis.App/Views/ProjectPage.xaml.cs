@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.IO;
 using Jarvis.Core.Api;
 using Jarvis.Core.Models;
 using Microsoft.UI.Xaml;
@@ -435,7 +437,7 @@ public sealed partial class ProjectPage : UserControl
     {
         _project = project;
         NameText.Text = project.Name;
-        var kept = IsKeptByJarvis(project.WorkspacePath);
+        var kept = !project.IsExternal;
         FolderText.Text = kept ? "Kept by Jarvis" : project.WorkspacePath;
         OpenFolderLink.Visibility = kept || string.IsNullOrWhiteSpace(project.WorkspacePath) ? Visibility.Collapsed : Visibility.Visible;
         // A folder project reads its own folder; only a Jarvis-kept one takes copies.
@@ -451,11 +453,6 @@ public sealed partial class ProjectPage : UserControl
         _ = LoadFilesAsync(project);
         _ = LoadChatsAsync(project);
     }
-
-    /// <summary>A project with no folder of its own lives under Jarvis's workspace/projects directory.</summary>
-    private static bool IsKeptByJarvis(string? path) =>
-        string.IsNullOrWhiteSpace(path)
-        || path.Replace('/', '\\').Contains(@"\workspace\projects\", StringComparison.OrdinalIgnoreCase);
 
     private void ShowInstructions()
     {
@@ -638,13 +635,21 @@ public sealed partial class ProjectPage : UserControl
         };
     }
 
-    private async void OpenFolder_Click(object sender, RoutedEventArgs e)
+    private void OpenFolder_Click(object sender, RoutedEventArgs e)
     {
         var path = _project?.WorkspacePath;
         if (string.IsNullOrWhiteSpace(path)) return;
         try
         {
-            await Windows.System.Launcher.LaunchFolderPathAsync(path);
+            var folder = Path.GetFullPath(path);
+            if (!Directory.Exists(folder))
+            {
+                App.Log($"Project folder no longer exists: {folder}");
+                return;
+            }
+            var explorer = new ProcessStartInfo("explorer.exe") { UseShellExecute = true };
+            explorer.ArgumentList.Add(folder);
+            using var process = Process.Start(explorer);
         }
         catch (Exception ex)
         {

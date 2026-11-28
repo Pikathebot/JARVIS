@@ -2607,16 +2607,9 @@ workspace keeps its information.** Traced in code + the live DB:
    in the Files header, Jarvis-kept projects only) picks several files, uploads each through `/api/upload` with the
    project id (copied into `files/`, indexed), reloads the list, and names refused files. No "failed" state: the index
    keeps no per-file failure. Test: `test_project_files_list_a_picked_folder_with_its_index_state`. Design system v53.
-   **Device report 2026-11-08 (user) -- TO FIX NEXT SESSION, uncommitted work above:** (a) **Open folder does not
-   work.** Suspect: `OpenFolder_Click` uses `Launcher.LaunchFolderPathAsync(path)`, which wants a normalised backslash
-   path (stored paths can be `D:/scripting`-style) and may fail silently in the packaged app; Settings -> Logs' Open
-   folder (works) starts `explorer.exe "<folder>"` -- use that. Check `jarvis-app-crash.log`/`App.Log` for the
-   exception. (b) **Add files is not showing.** Suspects: `IsKeptByJarvis` tests for a literal `\workspace\projects\`,
-   but Alembic 010 set the Default Workspace to `<settings.workspace_path>/projects/default-workspace`, which may be
-   relative or forward-slashed and miss the match (then it also reads as a folder project: Open folder shows, Add files
-   hides); or the project tested was a folder project (hidden by design); or the app ran a stale build. Better: let
-   the backend say it (`is_external` in the project JSON) instead of the client guessing from the path. Ask the user
-   which project they opened.
+   **Device report 2026-11-08 (user):** Open folder failed and Add files was missing. The November 28 fix
+   uses the backend's workspace classification to choose the control and opens picked folders in Explorer.
+   **Device-verified 2026-11-28:** The user confirmed the Project page folder controls work.
    **Small-items batch (2026-11-07, build+test verified, not seen on device):** the embedder now defaults to 8 threads
    (`RAG_EMBEDDING_THREADS`, 0 = all cores); after a backend restart the index line shows the stored index ("N files
    indexed · HH:mm") from the documents table instead of the generic hint; new projects get only `files/` and

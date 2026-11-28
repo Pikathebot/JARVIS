@@ -30,6 +30,7 @@ def test_a_picked_folder_becomes_the_workspace(project_test_env, user_folder):
     assert resp.status_code == 201, resp.text
     body = resp.json()
     assert Path(body["workspace_path"]) == user_folder.resolve()
+    assert body["is_external"] is True
     # The user's folder is untouched; Jarvis's own dir exists for its bookkeeping.
     assert sorted(p.name for p in user_folder.iterdir()) == ["notes.md"]
     assert (Path(test_workspace) / "projects" / body["id"] / "indexes").is_dir()
@@ -39,6 +40,7 @@ def test_no_folder_means_a_folder_of_jarvis_own(project_test_env):
     client, test_workspace, _ = project_test_env
     body = client.post("/api/projects", json={"name": "Plain"}).json()
     assert Path(body["workspace_path"]) == (Path(test_workspace) / "projects" / body["id"]).resolve()
+    assert body["is_external"] is False
 
 
 @pytest.mark.parametrize("bad", ["relative/path", "C:/definitely/not/here/xyz"])

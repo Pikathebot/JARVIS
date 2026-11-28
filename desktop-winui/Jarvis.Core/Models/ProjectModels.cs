@@ -12,6 +12,9 @@ public sealed class Project
     [JsonPropertyName("workspace_path")]
     public string? WorkspacePath { get; set; }
 
+    [JsonPropertyName("is_external")]
+    public bool IsExternal { get; set; }
+
     [JsonPropertyName("local_folders")]
     public List<string> LocalFolders { get; set; } = new();
 
