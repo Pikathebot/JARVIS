@@ -66,7 +66,7 @@ def _walk(root: Path, skipped_dirs: frozenset[str]):
 
 
 def _snapshot_database(db_path: Path, out: Path) -> None:
-    with contextlib.closing(sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)) as src, \
+    with contextlib.closing(sqlite3.connect(f"{db_path.absolute().as_uri()}?mode=ro", uri=True)) as src, \
             contextlib.closing(sqlite3.connect(out)) as dst:
         src.backup(dst)
 

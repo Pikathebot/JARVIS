@@ -40,11 +40,6 @@ SessionLocal = sessionmaker(
 )
 
 
-def get_session() -> Session:
-    """Factory function returning a new SQLModel Session."""
-    return SessionLocal()
-
-
 def get_db() -> Generator[Session, None, None]:
     """FastAPI dependency for obtaining a request-scoped SQLModel database session."""
     with SessionLocal() as session:

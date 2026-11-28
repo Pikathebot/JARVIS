@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
 
 from app.config import settings
-from app.database import get_session
+from app.database import get_db
 from app.database.models import Artifact, ArtifactVersion, Attachment, Project
 from app.services.artifact_service import ArtifactService
 
@@ -28,7 +28,7 @@ ALLOWED_EXTENSIONS = {
 }
 
 
-def get_artifact_service(db: Session = Depends(get_session)) -> ArtifactService:
+def get_artifact_service(db: Session = Depends(get_db)) -> ArtifactService:
     return ArtifactService(db_engine=db.get_bind())
 
 
@@ -151,7 +151,7 @@ async def upload_file(
     project_id: Optional[str] = Form(None),
     chat_mode: Optional[str] = Form(None),
     ephemeral: bool = Form(False),
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_db),
 ) -> AttachmentResponse:
     # Ephemeral: the file lives in a temp directory owned by the in-memory session and deleted
     # with it; no session or attachment row is written and nothing is indexed. Freeform: stored
@@ -283,7 +283,7 @@ async def upload_file(
 def list_attachments(
     session_id: Optional[str] = Query(None),
     project_id: Optional[str] = Query(None),
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_db),
 ) -> list[AttachmentResponse]:
     statement = select(Attachment)
     if session_id:
@@ -311,7 +311,7 @@ def list_attachments(
 def delete_attachment(
     attachment_id: str,
     delete_file: bool = Query(default=True),
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     attachment = db.get(Attachment, attachment_id)
     if not attachment:
@@ -609,7 +609,7 @@ def create_artifact_version(
 @router.get("/projects/{project_id}/files", response_model=list[ProjectFileItem])
 def list_project_files(
     project_id: str,
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_db),
 ) -> list[ProjectFileItem]:
     """The top level of the project's folder (a picked folder itself; a Jarvis-kept project's
     files/), each entry with how much of it is in the project's index."""

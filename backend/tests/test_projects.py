@@ -8,7 +8,7 @@ from sqlmodel import SQLModel, create_engine, Session
 
 from app.main import app
 from app.config import settings
-from app.database import get_session
+from app.database import get_db
 from app.database.models import Project, Session as DBSession
 from app.memory.store import MemoryStore
 
@@ -29,7 +29,7 @@ def project_test_env(tmp_path, monkeypatch):
         with Session(engine) as session:
             yield session
 
-    app.dependency_overrides[get_session] = override_get_session
+    app.dependency_overrides[get_db] = override_get_session
 
     # Also point memory_store to this test db
     test_memory_store = MemoryStore(session_factory=lambda: Session(engine))
@@ -39,6 +39,22 @@ def project_test_env(tmp_path, monkeypatch):
     yield client, test_workspace, test_memory_store
 
     app.dependency_overrides.clear()
+
+
+def test_project_requests_return_connections_to_the_pool(project_test_env, monkeypatch):
+    from app.database import session as database_session
+
+    client, _, store = project_test_env
+    session_factory = store._get_session
+    with session_factory() as session:
+        engine = session.get_bind()
+    monkeypatch.setattr(database_session, "SessionLocal", session_factory)
+    monkeypatch.delitem(app.dependency_overrides, get_db)
+
+    for _ in range(5):
+        assert client.get("/api/projects").status_code == 200
+        assert client.get("/api/projects/missing").status_code == 404
+        assert engine.pool.checkedout() == 0
 
 
 def test_create_project_initializes_filesystem_and_subdirectories(project_test_env):

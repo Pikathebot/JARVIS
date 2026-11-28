@@ -43,7 +43,7 @@ def _populate(loc: BackupLocations) -> None:
 
 
 def test_backup_then_restore_onto_a_clean_checkout(tmp_path):
-    src = _locations(tmp_path / "live")
+    src = _locations(tmp_path / "live #1")
     _populate(src)
     report = create_backup(src, tmp_path / "out" / "b.zip")
     assert report.path.is_file() and report.files >= 6

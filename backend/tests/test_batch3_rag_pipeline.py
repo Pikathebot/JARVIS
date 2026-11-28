@@ -7,7 +7,7 @@ from sqlmodel import SQLModel, create_engine, Session, select
 
 from app.main import app
 from app.config import settings
-from app.database import get_session
+from app.database import get_db
 from app.database.models import Project, Document, DocumentChunk
 from app.agent.tools.write_file import write_file
 from app.rag.indexer import WorkspaceIndexer
@@ -31,7 +31,7 @@ def batch3_env(tmp_path, monkeypatch):
         with Session(engine) as session:
             yield session
 
-    app.dependency_overrides[get_session] = override_get_session
+    app.dependency_overrides[get_db] = override_get_session
     client = TestClient(app)
 
     yield client, test_workspace, engine

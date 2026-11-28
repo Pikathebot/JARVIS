@@ -4,7 +4,7 @@ from sqlmodel import SQLModel, create_engine, Session
 
 from app.main import app
 from app.config import settings
-from app.database import get_session
+from app.database import get_db
 
 
 @pytest.fixture
@@ -23,7 +23,7 @@ def artifacts_test_env(tmp_path, monkeypatch):
         with Session(engine) as session:
             yield session
 
-    app.dependency_overrides[get_session] = override_get_session
+    app.dependency_overrides[get_db] = override_get_session
     client = TestClient(app)
     yield client
 

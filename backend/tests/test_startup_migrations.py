@@ -12,7 +12,7 @@ BACKEND_DIR = Path(main.__file__).resolve().parent.parent
 
 @pytest.fixture
 def temp_db(tmp_path, monkeypatch):
-    path = tmp_path / "jarvis_test.db"
+    path = tmp_path / "jarvis #1.db"
     monkeypatch.setattr(settings, "database_url", f"sqlite:///{path.as_posix()}")
     return path
 

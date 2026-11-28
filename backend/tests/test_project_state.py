@@ -177,7 +177,7 @@ def test_remember_sends_decisions_and_tasks_to_the_file(ws):
 def api_db(tmp_path, monkeypatch):
     """The endpoints and the chat turn on one throwaway database (as in test_projects.py)."""
     from app.config import settings
-    from app.database import get_session
+    from app.database import get_db
     from app.main import app
     from app.memory.store import MemoryStore
 
@@ -190,7 +190,7 @@ def api_db(tmp_path, monkeypatch):
         with Session(engine) as session:
             yield session
 
-    app.dependency_overrides[get_session] = override
+    app.dependency_overrides[get_db] = override
     monkeypatch.setattr("app.main.memory_store", MemoryStore(session_factory=lambda: Session(engine)))
     yield app
     app.dependency_overrides.clear()

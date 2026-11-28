@@ -116,7 +116,7 @@ def _database_at_head(backend_dir: Path) -> bool:
     import sqlite3
 
     try:
-        with contextlib.closing(sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)) as db:
+        with contextlib.closing(sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)) as db:
             stamped = [row[0] for row in db.execute("SELECT version_num FROM alembic_version")]
     except sqlite3.Error:
         return False

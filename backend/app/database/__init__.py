@@ -3,7 +3,7 @@ Database module for Jarvis memory and extended schema.
 Exports SQLModel models, database engine, and session dependencies.
 """
 from sqlmodel import Session
-from app.database.session import engine, get_db, SessionLocal, get_session
+from app.database.session import engine, get_db, SessionLocal
 from app.database.models import (
     Project,
     Artifact,
@@ -23,7 +23,6 @@ __all__ = [
     "engine",
     "get_db",
     "SessionLocal",
-    "get_session",
     "Session",
 
     "Project",

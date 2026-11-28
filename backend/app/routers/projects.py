@@ -13,8 +13,8 @@ from sqlalchemy import func
 from sqlmodel import Session, col, select
 
 from app.config import settings
-from app.database import SessionLocal, get_session
 from app.workspaces import is_external, jarvis_project_dir, validate_workspace_folder
+from app.database import SessionLocal, get_db
 from app.database.models import Document, Project, Session as DBSession
 
 logger = logging.getLogger("jarvis.routers.projects")
@@ -111,7 +111,7 @@ def format_project_response(project: Project) -> ProjectResponse:
 # ==========================================
 
 @router.get("", response_model=list[ProjectResponse])
-def list_projects(db: Session = Depends(get_session)) -> list[ProjectResponse]:
+def list_projects(db: Session = Depends(get_db)) -> list[ProjectResponse]:
     """List all projects ordered by updated_at descending."""
     statement = select(Project).order_by(col(Project.updated_at).desc())
     projects = db.exec(statement).all()
@@ -119,7 +119,7 @@ def list_projects(db: Session = Depends(get_session)) -> list[ProjectResponse]:
 
 
 @router.get("/active/current", response_model=Optional[ProjectResponse])
-def get_current_active_project(db: Session = Depends(get_session)) -> Optional[ProjectResponse]:
+def get_current_active_project(db: Session = Depends(get_db)) -> Optional[ProjectResponse]:
     """Retrieve the currently active project if one is marked active."""
     statement = select(Project).where(Project.is_active == True).limit(1)  # noqa: E712
     project = db.exec(statement).first()
@@ -131,7 +131,7 @@ def get_current_active_project(db: Session = Depends(get_session)) -> Optional[P
 @router.post("", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
 def create_project(
     req: CreateProjectRequest,
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_db),
 ) -> ProjectResponse:
     """
     Create a new Project entity, initialize its on-disk filesystem workspace,
@@ -176,7 +176,7 @@ def create_project(
 
 
 @router.get("/{project_id}", response_model=ProjectResponse)
-def get_project(project_id: str, db: Session = Depends(get_session)) -> ProjectResponse:
+def get_project(project_id: str, db: Session = Depends(get_db)) -> ProjectResponse:
     """Retrieve detailed metadata for a single project."""
     project = db.get(Project, project_id)
     if not project:
@@ -191,7 +191,7 @@ def get_project(project_id: str, db: Session = Depends(get_session)) -> ProjectR
 def update_project(
     project_id: str,
     req: UpdateProjectRequest,
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_db),
 ) -> ProjectResponse:
     """Update project metadata, attached folders, or active state."""
     project = db.get(Project, project_id)
@@ -244,7 +244,7 @@ def update_project(
 def delete_project(
     project_id: str,
     clean_files: bool = Query(default=True, description="Whether to remove on-disk project directory"),
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Delete a project and optionally clean up its workspace directory from disk."""
     project = db.get(Project, project_id)
@@ -289,7 +289,7 @@ def delete_project(
 def activate_project(
     project_id: str,
     background_tasks: BackgroundTasks,
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_db),
 ) -> ProjectResponse:
     """Set the specified project as the single active project in the workspace."""
     target_project = db.get(Project, project_id)
@@ -336,7 +336,7 @@ def _start_index_job(project_id: str) -> dict[str, Any]:
 @router.post("/{project_id}/index")
 def index_project_endpoint(
     project_id: str,
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """
     Start re-indexing a project workspace in the background (or join the run already going) and
@@ -354,7 +354,7 @@ def index_project_endpoint(
 @router.get("/{project_id}/index")
 def index_status_endpoint(
     project_id: str,
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """The project's latest index run since the backend started: state is idle, running, done or error."""
     if not db.get(Project, project_id):
@@ -397,7 +397,7 @@ def _state_project(project_id: str, db: Session) -> Project:
 
 
 @router.get("/{project_id}/state", response_model=ProjectStateResponse)
-def get_project_state(project_id: str, db: Session = Depends(get_session)) -> ProjectStateResponse:
+def get_project_state(project_id: str, db: Session = Depends(get_db)) -> ProjectStateResponse:
     """The project's PROJECT.md, created from the template the first time it is asked for."""
     from app import project_state
 
@@ -413,7 +413,7 @@ def get_project_state(project_id: str, db: Session = Depends(get_session)) -> Pr
 
 @router.put("/{project_id}/state", response_model=ProjectStateResponse)
 def put_project_state(project_id: str, req: ProjectStateUpdate,
-                      db: Session = Depends(get_session)) -> ProjectStateResponse:
+                      db: Session = Depends(get_db)) -> ProjectStateResponse:
     """The user's own edit of PROJECT.md (the project page): the whole file, backed up first.
     Open chats keep the copy they started with; the next chat reads this."""
     from app import project_state

@@ -71,10 +71,10 @@ def test_local_folders_no_longer_move_the_workspace(project_test_env, tmp_path):
 def test_uploads_to_a_picked_folder_go_to_its_hidden_jarvis_folder(project_test_env, user_folder, monkeypatch):
     client, _, _ = project_test_env
     pid = client.post("/api/projects", json={"name": "Mine", "workspace_path": str(user_folder)}).json()["id"]
-    from app.database import get_session
+    from app.database import get_db
     from app.main import app
 
-    db: Session = next(app.dependency_overrides[get_session]())
+    db: Session = next(app.dependency_overrides[get_db]())
     target = get_target_files_dir(pid, db)
     assert target == user_folder.resolve() / ".jarvis" / "attachments"
     assert not (user_folder / "files").exists()
@@ -96,10 +96,10 @@ def test_indexer_scans_the_picked_folder_and_its_attachments(project_test_env, u
     (user_folder / ".git").mkdir()
     (user_folder / ".git" / "config.md").write_text("x", encoding="utf-8")
 
-    from app.database import get_session
+    from app.database import get_db
     from app.main import app
 
-    factory = lambda: next(app.dependency_overrides[get_session]())  # noqa: E731
+    factory = lambda: next(app.dependency_overrides[get_db]())  # noqa: E731
     indexer = ProjectIndexer(session_factory=factory, embedding_service=MagicMock(),
                              vector_store=MagicMock(), keyword_store=MagicMock())
     names = sorted(p.name for p in indexer.scan_project_paths(pid))
