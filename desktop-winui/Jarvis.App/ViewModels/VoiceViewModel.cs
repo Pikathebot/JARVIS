@@ -484,7 +484,7 @@ public partial class VoiceViewModel : ObservableObject, IDisposable
             _tempAudioPath = Path.Combine(Path.GetTempPath(), $"jarvis-tts-{Guid.NewGuid():N}.mp3");
             File.WriteAllBytes(_tempAudioPath, bytes);
 
-            _player = new MediaPlayer();
+            _player = new MediaPlayer { Volume = Services.VoiceModeService.Enabled ? 0.5 : 1.0 };
             _player.MediaEnded += Player_MediaEnded;
             _player.MediaFailed += Player_MediaFailed;
             _player.MediaOpened += Player_MediaOpened;
