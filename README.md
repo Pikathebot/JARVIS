@@ -1,12 +1,12 @@
 # Jarvis — Private Local AI Assistant for Windows
 
-A private, fast, and lightweight local AI assistant for Windows 11 powered by native `llama-server.exe` (llama.cpp) on an 8 GB RTX 4060 laptop -- by default **Ornith 1.5 9B** (IQ3_XXS + vision projector, 32k context) for main work and **MiniCPM5-2B** for quick turns, selected in Settings -> Models from whatever GGUFs are in `models/` -- with full GPU offload, a native WinUI 3 desktop client with liquid-glass rendering, workspace switching, attachments, artifacts versioning, Model Context Protocol (MCP), dynamic skills loading, hardware resource governance, and voice interaction.
+A private, fast, and lightweight local AI assistant for Windows 11 powered by native `llama-server.exe` (llama.cpp) on an 8 GB RTX 4060 laptop -- by default **Spark X2.6 4B** (Q4_K_M, text-only, 32k context) for main work and **MiniCPM5-2B** for quick turns, selected in Settings -> Models from whatever GGUFs are in `models/` -- with full GPU offload, a native WinUI 3 desktop client with liquid-glass rendering, workspace switching, attachments, artifacts versioning, Model Context Protocol (MCP), dynamic skills loading, hardware resource governance, and voice interaction.
 
 ---
 
 ## Key Features
 
-- **Native llama.cpp Execution**: Primary runtime uses `llama-server.exe` on port 8001 with 100% GPU VRAM offload and `-no-mmap` to conserve system RAM.
+- **Native llama.cpp Execution**: Primary runtime uses `llama-server.exe` on port 18001 with 100% GPU VRAM offload and `-no-mmap` to conserve system RAM.
 - **Native WinUI 3 Desktop Client**: `desktop-winui/` — a C# shell (`Jarvis.App`), typed HTTP/SSE client (`Jarvis.Core`) and a D3D11 liquid-glass renderer (`Jarvis.Glass`) with Project Workspaces, a right panel (Artifacts, Files, Context, Activity, Reasoning), image attachments and a tray icon. Talks to the backend purely over HTTP + SSE.
 - **SSE Streaming & FastAPI Backend**: Real-time token streaming via `/chat/stream` with tool execution updates and final metadata.
 - **Unified SQLModel & Alembic Database**: Robust relational schema managing Projects, Sessions, Attachments, Artifacts, and Version History with automatic startup migrations.
@@ -15,7 +15,7 @@ A private, fast, and lightweight local AI assistant for Windows 11 powered by na
 - **Model Routing**: Local inference only by default. OpenRouter "Heavy Mode" exists but is off (`CLOUD_ROUTING_ENABLED=false`); when it is on and fails, the local path runs instead.
 - **Model Context Protocol (MCP)**: Bidirectional JSON-RPC 2.0 stdio client for external tools and servers.
 - **Dynamic Skills Loader**: Extensible Markdown-based domain skills (`skills/*.md`) with trigger keyword matching.
-- **Hands-Free Voice Loop**: Wake-word detection ("Jarvis" / "Hey Jarvis") with local voice-activity detection, a follow-up window so follow-ups need no wake word, barge-in to interrupt a spoken reply; speech in via local Bark 3.0 Pro (faster-whisper as fallback), out via local Kokoro-82M.
+- **Hands-Free Voice Loop**: Wake-word detection ("Jarvis" / "Hey Jarvis") with local voice-activity detection, a follow-up window so follow-ups need no wake word, barge-in to interrupt a spoken reply; speech in via local faster-whisper, out via local Kokoro-82M.
 - **Persona Layer**: Selectable manner (`jarvis`, `assistant`, `operator`) controlling address, voice, tone and spoken reply length - without ever altering the tool protocol.
 - **Ambient Awareness**: Proactive hardware observations (VRAM, thermals, RAM, disk, battery, model eviction) streamed over SSE, announced once rather than repeatedly, plus instant telemetry-assembled status briefings.
 - **Always-On-Top HUD**: A borderless glass overlay summoned anywhere with `Ctrl+Shift+J` - voice orb, live telemetry rings, and its own voice session.
@@ -39,7 +39,7 @@ Pass `-Build` to force a rebuild.
 **Backend:**
 ```powershell
 cd backend
-..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 18000 --reload
 ```
 
 **Frontend (WinUI):**

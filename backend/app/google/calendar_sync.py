@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 import httpx
@@ -77,7 +77,7 @@ def _body(ev: dict[str, Any]) -> dict[str, Any]:
     if ev.get("repeat") == "yearly":
         body["recurrence"] = ["RRULE:FREQ=YEARLY"]
     elif ev.get("repeat") == "weekly":
-        from app.agent.tools.calendar_events import weekdays_of
+        from app.agent.tools.calendar_events import weekdays_of, weekly_start
 
         rule = "RRULE:FREQ=WEEKLY;BYDAY=" + ",".join(_BYDAY[d] for d in weekdays_of(ev))
         if ev.get("until"):
@@ -85,6 +85,16 @@ def _body(ev: dict[str, Any]) -> dict[str, Any]:
             rule += (f";UNTIL={last:%Y%m%d}" if "T" not in ev["start"]   # all day: a date; timed: the day's end, in UTC
                      else f";UNTIL={(last + timedelta(hours=23, minutes=59, seconds=59)).astimezone(timezone.utc):%Y%m%dT%H%M%SZ}")
         body["recurrence"] = [rule]
+        edits = ev.get("occurrence_edits", {})
+        excluded = [weekly_start(ev, date.fromisoformat(day)) for day in edits]
+        moved = [datetime.fromisoformat(stamp) for stamp in edits.values() if stamp is not None]
+        all_day = "T" not in ev["start"]
+        for key, times in (("EXDATE", excluded), ("RDATE", moved)):
+            values = {at.strftime("%Y%m%d") if all_day else at.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                      for at in times if at is not None}
+            if values:
+                prefix = f"{key};VALUE=DATE:" if all_day else f"{key}:"
+                body["recurrence"].append(prefix + ",".join(sorted(values)))
     if body.get("recurrence") and "T" in ev["start"] and _time_zone[0]:
         # "For recurring events this field is required" (Calendar API, Event.start.timeZone): without it the insert fails
         body["start"]["timeZone"] = body["end"]["timeZone"] = _time_zone[0]
@@ -123,6 +133,7 @@ def _get(gid: str) -> Optional[dict[str, Any]]:
 
 def _link(ev: dict[str, Any], g: dict[str, Any]) -> None:
     ev.update(_fields(g), gid=g["id"], dirty=False)
+    ev.pop("occurrences_dirty", None)
 
 
 def sync() -> dict[str, int]:
@@ -172,6 +183,11 @@ def sync() -> dict[str, int]:
                         continue
                 elif ev.get("dirty") and float(ev.get("updated", 0)) > _ts(g.get("updated", "")):
                     _link(ev, api.call("PATCH", f"{BASE}/{gid}", body=_body(ev)))
+                    n["to_google"] += 1
+                elif ev.get("occurrences_dirty"):
+                    # Keep Google's newer event fields while still sending the local schedule exceptions.
+                    current = {**ev, **_fields(g)}
+                    _link(ev, api.call("PATCH", f"{BASE}/{gid}", body={"recurrence": _body(current)["recurrence"]}))
                     n["to_google"] += 1
                 elif ev.get("dirty") or any(ev.get(k) != v for k, v in _fields(g).items()):
                     _link(ev, g)

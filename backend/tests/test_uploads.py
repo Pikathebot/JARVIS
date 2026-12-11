@@ -146,6 +146,16 @@ def test_upload_size_limit_rejection(upload_test_env):
     assert "exceeds maximum limit" in res.json()["detail"]
 
 
+def test_over_limit_stream_leaves_no_partial_upload(tmp_path):
+    from app.routers.artifacts import _save_upload
+
+    destination = tmp_path / "large.txt"
+    body = io.BytesIO(b"x" * 20)
+    assert _save_upload(body, destination, max_bytes=8) == 9
+    assert body.tell() == 9
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_upload_path_traversal_sanitization(upload_test_env):
     client, test_workspace, *rest = upload_test_env
 

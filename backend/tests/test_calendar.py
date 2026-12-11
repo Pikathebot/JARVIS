@@ -413,6 +413,40 @@ def test_a_weekly_class_shows_on_its_days_until_its_end(cal):
     assert len(_events()) == 1                                                         # stored once, as a series
 
 
+def test_one_weekly_class_can_be_cancelled_and_another_rescheduled(cal):
+    ce.calendar("add", title="DBMS lecture", when="2026-10-19 10:00", duration="90m",
+                repeat="weekly mon wed until 2026-10-28")
+    event_id = _events()[0]["id"]
+    assert execute_tool("calendar", {"action": "delete", "event": event_id, "occurrence": "2026-10-21"}).startswith("Deleted:")
+    assert ce.calendar("move", event=event_id, occurrence="2026-10-26", when="2026-10-30 3pm").startswith("Moved:")
+    assert "Nothing on the calendar" in ce.calendar("agenda", when="2026-10-21")
+    assert "Nothing on the calendar" in ce.calendar("agenda", when="2026-10-26")
+    assert "Wed 28 Oct 10:00-11:30" in ce.calendar("agenda", when="2026-10-28")
+    assert "Fri 30 Oct 15:00-16:30" in ce.calendar("agenda", when="2026-10-30")
+    assert "moved from 2026-10-26" in ce.calendar("agenda", when="2026-10-30")
+    assert not ce.upcoming(timedelta(minutes=10), datetime(2026, 10, 26, 9, 55))
+    assert [ev["start"] for ev in ce.upcoming(timedelta(minutes=10), datetime(2026, 10, 30, 14, 55))] == [
+        "2026-10-30T15:00"
+    ]
+    assert ce.calendar("move", event=event_id, occurrence="2026-10-26", when="4pm").startswith("Moved:")
+    assert "Fri 30 Oct 16:00-17:30" in ce.calendar("agenda", when="2026-10-30")
+    assert ce.calendar("delete", event=event_id, occurrence="2026-10-26").startswith("Deleted:")
+    assert "Nothing on the calendar" in ce.calendar("agenda", when="2026-10-30")
+    assert ce.calendar("move", event=event_id, occurrence="2026-10-26", when="2026-10-26 10am").startswith("Moved:")
+    assert "Mon 26 Oct 10:00-11:30" in ce.calendar("agenda", when="2026-10-26")
+    assert _events()[0]["days"] == [0, 2]
+
+
+@pytest.mark.parametrize("day,when", [
+    ("tomorrow", ""), ("2026-10-20", ""), ("2026-11-02", ""), ("2026-10-21", "2026-10-19 10am"),
+])
+def test_invalid_occurrence_edits_leave_the_series_intact(cal, day, when):
+    ce.calendar("add", title="DBMS lecture", when="2026-10-19 10:00", repeat="weekly mon wed until 2026-10-28")
+    before = ce.load()
+    assert ce.calendar("move" if when else "delete", event="dbms", occurrence=day, when=when).startswith("Error:")
+    assert ce.load() == before
+
+
 def test_a_class_starts_on_its_first_listed_day(cal):
     out = ce.calendar("add", title="OS lab", when="2026-10-19 14:00", repeat="weekly tue thu")  # given a Monday
     assert "Tue 20 Oct 14:00-15:00 OS lab (every Tue, Thu)" in out
@@ -456,6 +490,19 @@ def test_the_nudge_announces_each_weeks_class(cal, monkeypatch):
     assert [o.detail for o in calendar_nudge.nudge_once(monitor, NOW + timedelta(days=7))] == ["DBMS lecture in 5 minutes."]
 
 
+def test_nudge_announces_two_nearby_occurrences_once_each(cal, monkeypatch):
+    from app.awareness import calendar_nudge
+    import app.routines.scheduler as sched
+
+    monkeypatch.setattr(calendar_nudge, "_announced", {})
+    monkeypatch.setattr(sched, "_toast_unless_jarvis_in_front", lambda *a: None)
+    monitor = type("M", (), {"emit": lambda self, o: o})()
+    ce.calendar("add", title="DBMS lecture", when="2026-10-19 10:05", repeat="weekly mon wed")
+    ce.calendar("move", event="dbms", occurrence="2026-10-21", when="2026-10-19 10:10")
+    assert len(calendar_nudge.nudge_once(monitor, NOW)) == 2
+    assert calendar_nudge.nudge_once(monitor, NOW) == []
+
+
 def test_weekly_series_goes_to_google_with_byday_until_and_its_time_zone(google):
     ce.calendar("add", title="DBMS lecture", when="2026-10-19 10:00", repeat="weekly mon wed until 2026-12-20")
     ce.calendar("add", title="Holiday camp", when="2026-10-24", repeat="weekly sat until 2026-11-14")   # all day
@@ -481,6 +528,32 @@ def test_a_timed_yearly_series_also_carries_the_time_zone(google):
     assert g["start"]["timeZone"] == "Asia/Kolkata"
 
 
+def test_occurrence_edits_sync_as_recurrence_dates_and_can_be_removed(google):
+    def utc(day, hour):
+        return datetime(2026, 10, day, hour).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+    ce.calendar("add", title="DBMS lecture", when="2026-10-19 10:00", repeat="weekly mon wed until 2026-10-28")
+    ce.calendar("add", title="Holiday camp", when="2026-10-24", repeat="weekly sat")
+    assert calendar_sync.sync()["created_there"] == 2
+    lecture, camp = _events()
+    ce.calendar("move", event=lecture["id"], occurrence="2026-10-19", when="2026-10-20 2pm")
+    ce.calendar("delete", event=lecture["id"], occurrence="2026-10-21")
+    ce.calendar("move", event=camp["id"], occurrence="2026-10-24", when="2026-10-25")
+    google.events[camp["gid"]].update(location="Campus", updated="2099-01-01T00:00:00Z")
+    assert calendar_sync.sync()["to_google"] == 2
+    assert _events()[1]["location"] == "Campus"
+    assert google.events[lecture["gid"]]["recurrence"][1:] == [
+        f"EXDATE:{utc(19, 10)},{utc(21, 10)}", f"RDATE:{utc(20, 14)}",
+    ]
+    assert google.events[camp["gid"]]["recurrence"] == [
+        "RRULE:FREQ=WEEKLY;BYDAY=SA", "EXDATE;VALUE=DATE:20261024", "RDATE;VALUE=DATE:20261025",
+    ]
+    ce.calendar("move", event=camp["id"], occurrence="2026-10-24", when="2026-10-24")
+    assert calendar_sync.sync()["to_google"] == 1
+    assert google.events[camp["gid"]]["recurrence"] == ["RRULE:FREQ=WEEKLY;BYDAY=SA"]
+    assert calendar_sync.sync()["to_google"] == 0
+
+
 
 def test_the_approval_card_says_a_whole_series_goes(cal):
     ce.calendar("add", title="DBMS lecture", when="2026-10-19 10:00", repeat="weekly mon wed until 2026-12-20")
@@ -491,3 +564,5 @@ def test_the_approval_card_says_a_whole_series_goes(cal):
     assert "the whole series" in evaluate_tool_permission("calendar", {"action": "move", "event": "dbms", "when": "11am"}).reason
     assert evaluate_tool_permission("calendar", {"action": "delete", "event": "dentist"}).reason == (
         'Deletes "dentist" from your calendar (and Google Calendar).')
+    one = evaluate_tool_permission("calendar", {"action": "delete", "event": _events()[0]["id"], "occurrence": "2026-10-21"})
+    assert not one.allowed and 'the single occurrence of "DBMS lecture" originally scheduled for 2026-10-21' in one.reason

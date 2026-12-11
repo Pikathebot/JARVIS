@@ -44,6 +44,13 @@ def scheduler(tmp_path, monkeypatch):
     ("tomorrow at 18:00", datetime(2026, 10, 2, 18, 0)),
     ("2026-10-05 08:00", datetime(2026, 10, 5, 8, 0)),
     ("2026-10-05T08:00", datetime(2026, 10, 5, 8, 0)),
+    # A named day goes through the calendar's reader; no time = 9am (eval case 1, 2026-12-11).
+    ("this coming sunday", datetime(2026, 10, 4, 9, 0)),
+    ("next sunday", datetime(2026, 10, 4, 9, 0)),
+    ("sunday at 5pm", datetime(2026, 10, 4, 17, 0)),
+    ("thursday", datetime(2026, 10, 8, 9, 0)),       # today's weekday -> a week on
+    ("2026-10-05", datetime(2026, 10, 5, 9, 0)),
+    ("oct 9 6pm", datetime(2026, 10, 9, 18, 0)),
 ])
 def test_parse_when(when, expected):
     assert rem.parse_when(when, now=NOW) == expected

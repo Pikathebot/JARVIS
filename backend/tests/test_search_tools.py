@@ -4,6 +4,7 @@ import os
 import time
 
 from app.agent.tools.file_search import find_files, grep_in_files
+from app.agent.tools import file_search
 from app.agent.tools.list_directory import list_directory
 from app.agent.tools.read_file import read_file
 
@@ -45,6 +46,24 @@ def test_grep_skips_binaries_and_clutter_and_shows_context(tmp_path):
     minified = [line for line in out.splitlines() if "app.min.js" in line or line.startswith("  > L1: ...")]
     assert any(len(line) < 260 and "needle" in line for line in out.splitlines() if line.startswith("  > L1"))
     assert minified
+
+
+def test_grep_reports_partial_results_when_a_match_times_out(tmp_path, monkeypatch):
+    path = tmp_path / "notes.txt"
+    path.write_text("needle\nslow line\nnever scanned\n", encoding="utf-8")
+    search = file_search.regex.compile("needle").search
+
+    class Matcher:
+        def search(self, line, *, timeout):
+            assert 0 < timeout <= file_search.GREP_MATCH_SECONDS
+            if line == "slow line":
+                raise TimeoutError
+            return search(line)
+
+    monkeypatch.setattr(file_search.regex, "compile", lambda *_: Matcher())
+    result = grep_in_files("needle", path="notes.txt", workspace_path=str(tmp_path))
+    assert "> L1: needle" in result and "results are partial" in result
+    assert "never scanned" not in result
 
 
 def test_list_directory_groups_collapses_and_describes(tmp_path):

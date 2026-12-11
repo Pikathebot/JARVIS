@@ -866,7 +866,7 @@
                                         <Grid Style="{StaticResource SettingsRow}">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="160" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Address" Style="{StaticResource BodyText}" Foreground="{ThemeResource LabelSecondaryBrush}" VerticalAlignment="Center" />
-                                            <TextBlock Grid.Column="1" Text="127.0.0.1:8000" Style="{StaticResource DataText}" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1" Text="127.0.0.1:18000" Style="{StaticResource DataText}" VerticalAlignment="Center" />
                                         </Grid>
                                         <Rectangle Style="{StaticResource RowSeparator}" />
                                         <Grid Style="{StaticResource SettingsRow}">
@@ -878,7 +878,7 @@
                                         <Grid Style="{StaticResource SettingsRow}">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="160" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Sidecars" Style="{StaticResource BodyText}" Foreground="{ThemeResource LabelSecondaryBrush}" VerticalAlignment="Center" />
-                                            <TextBlock Grid.Column="1" Text="Image captioner :8002, embeddings :8003 · CPU, started on first use" Style="{StaticResource BodyText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1" Text="Image captioner :18002, embeddings :18003 · CPU, started on first use" Style="{StaticResource BodyText}" TextWrapping="Wrap" VerticalAlignment="Center" />
                                         </Grid>
                                     </StackPanel>
                                 </Border>

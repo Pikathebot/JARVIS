@@ -347,6 +347,23 @@ public partial class ChatViewModel : ObservableObject
     partial void OnActiveSessionIdChanged(string value)
     {
         if (!IsEphemeral) _lastSessionBySpace[Space] = value;
+        OnPropertyChanged(nameof(ThinkingLevel));
+    }
+
+    /// <summary>The composer's thinking level, "off" | "low" | "high", kept per chat while the app runs.
+    /// Changing it re-reads the chat once: the level sits at the top of the model's prompt.</summary>
+    public string ThinkingLevel => _thinkingBySession.TryGetValue(ActiveSessionId, out var level) ? level : DefaultThinking;
+
+    public const string DefaultThinking = "high";
+    private readonly Dictionary<string, string> _thinkingBySession = new();
+
+    public void SetThinkingLevel(string level)
+    {
+        if (level is not ("off" or "low" or "high") || level == ThinkingLevel)
+            return;
+
+        _thinkingBySession[ActiveSessionId] = level;
+        OnPropertyChanged(nameof(ThinkingLevel));
     }
 
     /// <summary>Drops the ephemeral conversation's in-memory context and uploads on the backend.
@@ -642,6 +659,7 @@ public partial class ChatViewModel : ObservableObject
                 Attachments = attachments,
                 VoiceRoute = voiceRoute,
                 NewTopic = newTopic,
+                Thinking = ThinkingLevel,
                 Callbacks = callbacks,
             }, ct).ConfigureAwait(false);
             // The stream client swallows its own cancellation and returns, and a dropped stream

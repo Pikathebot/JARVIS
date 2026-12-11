@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import os
 import sys
@@ -138,6 +139,7 @@ class RuntimeProcessManager:
         self.main_model_path = main_model_path or settings.llama_main_model_path
         self.fast_model_path = fast_model_path or settings.llama_fast_model_path
         self.ctx_size = ctx_size
+        self.fast_context_floor = 0  # Voice Mode sets this while the fast slot has tools.
         self.gpu_layers = gpu_layers if gpu_layers is not None else settings.llama_n_gpu_layers
         self.use_mmap = use_mmap if use_mmap is not None else settings.llama_use_mmap
         self.startup_timeout = startup_timeout if startup_timeout is not None else settings.llama_startup_timeout_seconds
@@ -448,12 +450,9 @@ class RuntimeProcessManager:
     # --- launch budget ladder ------------------------------------------------------------
 
     def _ctx_size_for(self, alias: str) -> int:
-        if self.ctx_size is not None:
-            return int(self.ctx_size)
-        from_profile = self._profile.ctx_for(alias)
-        if from_profile:
-            return int(from_profile)
-        return int(settings.llama_ctx_size_fast if alias == "fast" else settings.llama_ctx_size_main)
+        default = settings.llama_ctx_size_fast if alias == "fast" else settings.llama_ctx_size_main
+        configured = int(self.ctx_size if self.ctx_size is not None else self._profile.ctx_for(alias) or default)
+        return max(configured, self.fast_context_floor) if alias == "fast" else configured
 
     def configured_ctx_size(self, slot: str) -> int:
         """What the slot's next launch asks for, before the ladder: code > launch profile > .env."""
@@ -554,14 +553,18 @@ class RuntimeProcessManager:
             if alias == "fast"
             else settings.llama_chat_template_kwargs
         )
-        if kwargs_for_alias:
-            cmd.extend(["--chat-template-kwargs", kwargs_for_alias])
-
-        # Belt-and-suspenders: --reasoning is llama.cpp's own first-class on/off/auto switch,
-        # independent of whether a given jinja template actually honours enable_thinking inside
-        # --chat-template-kwargs. Derived from the same enable_thinking value so .env stays the
-        # single place this is configured.
+        # --reasoning below carries enable_thinking: b13145 warns that setting it through
+        # --chat-template-kwargs is deprecated, so the flag only goes out with any other keys.
         reasoning_flag = _reasoning_flag_from_kwargs(kwargs_for_alias)
+        cli_kwargs = kwargs_for_alias
+        if reasoning_flag is not None:
+            other = {k: v for k, v in json.loads(kwargs_for_alias).items() if k != "enable_thinking"}
+            cli_kwargs = json.dumps(other) if other else None
+        if cli_kwargs:
+            cmd.extend(["--chat-template-kwargs", cli_kwargs])
+
+        # --reasoning is llama.cpp's own first-class on/off/auto switch, derived from the
+        # enable_thinking value so .env stays the single place this is configured.
         if reasoning_flag is not None:
             cmd.extend(["--reasoning", reasoning_flag])
         if reasoning_flag != "off" and settings.llama_reasoning_budget > 0:
@@ -622,7 +625,8 @@ class RuntimeProcessManager:
         rungs: list[dict[str, Any]] = [{"model": resolved_model, "projector": projector, "ctx": ctx, "step": "full"}]
         if projector is not None:
             rungs.append({"model": resolved_model, "projector": None, "ctx": ctx, "step": "no_projector"})
-        reduced = max(8192, ctx // 2)
+        context_floor = self.fast_context_floor if alias == "fast" else 0
+        reduced = max(8192, context_floor, ctx // 2)
         if reduced < ctx:
             rungs.append({"model": resolved_model, "projector": None, "ctx": reduced, "step": "reduced_context"})
         if alias == "main":
@@ -632,7 +636,9 @@ class RuntimeProcessManager:
                 fallback = None
             if fallback is not None and fallback.exists() and fallback.resolve() != resolved_model.resolve():
                 fb_proj = self.resolve_projector_path(fallback)
-                fb_ctx = self._ctx_size_for("fast")
+                # This model serves the main slot's prompt and tools. Its usual fast-slot
+                # context can be smaller than the main prompt alone.
+                fb_ctx = max(self._ctx_size_for("fast"), min(ctx, 16384))
                 rungs.append({"model": fallback, "projector": fb_proj, "ctx": fb_ctx, "step": "fallback_model"})
                 if fb_proj is not None:
                     rungs.append({"model": fallback, "projector": None, "ctx": fb_ctx, "step": "fallback_model"})
@@ -943,7 +949,11 @@ class RuntimeProcessManager:
         Stop current running model and switch to requested model_kind.
         """
         async with self._lock:
-            if self.is_running() and self._current_model_kind == model_kind:
+            needs_more_fast_context = (
+                model_kind == "fast" and self._served_ctx_size is not None
+                and self._served_ctx_size < self.fast_context_floor
+            )
+            if self.is_running() and self._current_model_kind == model_kind and not needs_more_fast_context:
                 return True
             await self._stop_internal()
             # Release lock before ensure_running to avoid deadlocks

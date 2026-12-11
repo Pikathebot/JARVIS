@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 
 from app.config import settings
 from app.remote import get_remote_devices, is_remote_request, remote_device
+from app.voice.transcriber import MAX_AUDIO_UPLOAD_BYTES as _MAX_CLIP_BYTES
 
 logger = logging.getLogger("jarvis.routers.remote")
 
@@ -225,7 +226,6 @@ def push_test(request: Request) -> dict[str, Any]:
 
 # ---- voice from the phone (PLAN 4.19 phase 3) -----------------------------------------------------
 
-_MAX_CLIP_BYTES = 8 * 1024 * 1024  # minutes of Opus/AAC; a spoken message is seconds
 _CLIP_FORMATS = {"webm", "ogg", "mp4", "m4a", "aac", "wav", "mp3"}
 
 

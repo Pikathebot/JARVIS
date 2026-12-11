@@ -101,6 +101,7 @@ pywebpush==2.5.0
 PyYAML==6.0.3
 qdrant-client==1.20.0
 reportlab==5.1.0
+regex==2026.11.25
 requests==2.34.2
 segno==1.6.6
 sounddevice==0.5.6

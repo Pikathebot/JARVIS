@@ -370,7 +370,8 @@
                              list guessed unrealized rows' heights from an average that changed as rows
                              near the end were realized, so the extent flipped ~3760 <-> ~4320 DIP several
                              times a second near the bottom and threw the view ~600 DIP up (traced
-                             2026-10-21). A thread holds a few pages of 80 rows; laying them all out is cheap. -->
+                             2026-10-21). The thread opens with a short page and fetches older
+                             pages when the user scrolls back. -->
                         <ScrollViewer
                             x:Name="MessageScroll"
                             Grid.Row="1"
@@ -422,7 +423,7 @@
                                 <glass:GlassTextField
                                     x:Name="ComposerBox"
                                     MinHeight="48"
-                                    InputPadding="48,8,130,0"
+                                    InputPadding="48,8,210,0"
                                     VerticalAlignment="Stretch"
                                     Placeholder="Message Jarvis"
                                     AcceptsReturn="True"
@@ -436,6 +437,25 @@
                                     <FontIcon Style="{StaticResource JarvisIcon}" Glyph="&#xE710;" />
                                 </Button>
                                 <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,7,7">
+                                    <Button x:Name="ThinkingButton" Style="{StaticResource IconButtonStyle}" Width="76" Padding="8,0"
+                                            CornerRadius="{StaticResource PillCornerRadius}">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <FontIcon Style="{StaticResource JarvisIcon}" Glyph="&#xE82F;" FontSize="14" />
+                                            <TextBlock x:Name="ThinkingLabel" Text="High" Style="{StaticResource SecondaryFootnoteText}" VerticalAlignment="Center" />
+                                            <FontIcon Style="{StaticResource JarvisIcon}" Glyph="&#xE70D;" FontSize="10"
+                                                      Foreground="{ThemeResource LabelSecondaryBrush}" />
+                                        </StackPanel>
+                                        <Button.Flyout>
+                                            <MenuFlyout Placement="TopEdgeAlignedRight">
+                                                <RadioMenuFlyoutItem x:Name="ThinkingOffItem" Text="Off" Tag="off" GroupName="ThinkingEffort"
+                                                                     Click="ThinkingLevel_Click" />
+                                                <RadioMenuFlyoutItem x:Name="ThinkingLowItem" Text="Low" Tag="low" GroupName="ThinkingEffort"
+                                                                     Click="ThinkingLevel_Click" />
+                                                <RadioMenuFlyoutItem x:Name="ThinkingHighItem" Text="High" Tag="high" GroupName="ThinkingEffort"
+                                                                     Click="ThinkingLevel_Click" />
+                                            </MenuFlyout>
+                                        </Button.Flyout>
+                                    </Button>
                                     <!-- Voice mode: MiniCPM + Laya instead of the 9B, commands run directly. -->
                                     <Button x:Name="VoiceModeButton" Style="{StaticResource IconButtonStyle}" ToolTipService.ToolTip="Voice mode: fast spoken commands" Click="VoiceModeButton_Click">
                                         <FontIcon x:Name="VoiceModeIcon" Style="{StaticResource JarvisIcon}" Glyph="&#xE945;" />

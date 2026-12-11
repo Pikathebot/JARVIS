@@ -23,12 +23,20 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import dataclass, field
+from threading import BoundedSemaphore
 from typing import Any, Awaitable, Callable, Optional
 
 from app.config import settings
+from app.secret_scrubbing import scrub_text
 
 logger = logging.getLogger("jarvis.agent.tool_pipeline")
+
+_NATIVE_WORKERS = 8
+_native_pool = ThreadPoolExecutor(max_workers=_NATIVE_WORKERS, thread_name_prefix="jarvis-tool")
+_native_slots = BoundedSemaphore(_NATIVE_WORKERS)
 
 # Per-tool limits in seconds; anything else uses settings.tool_default_timeout_seconds.
 TOOL_TIMEOUTS: dict[str, float] = {
@@ -146,10 +154,20 @@ class ToolPipeline:
             if coroutine is not None:
                 result = await asyncio.wait_for(coroutine(), timeout=limit)
             elif native is not None:
-                result = await asyncio.wait_for(asyncio.to_thread(native), timeout=limit)
+                slots = _native_slots
+                if not slots.acquire(blocking=False):
+                    raise RuntimeError("All native tool workers are busy. Wait for a running tool to finish.")
+                try:
+                    job = _native_pool.submit(copy_context().run, native)
+                except Exception:
+                    slots.release()
+                    raise
+                # Cancelled awaits must leave running jobs counted until their threads exit.
+                job.add_done_callback(lambda _: slots.release())
+                result = await asyncio.wait_for(asyncio.wrap_future(job), timeout=limit)
             else:
                 raise ValueError("ToolPipeline.run needs either native or coroutine")
-            outcome.result = clean_text(str(result))
+            outcome.result = scrub_text(clean_text(str(result)))
         except asyncio.TimeoutError:
             outcome.timed_out = True
             outcome.result = (
@@ -159,8 +177,8 @@ class ToolPipeline:
             logger.warning("Tool '%s' timed out after %.0fs", tool, limit)
         except Exception as e:
             outcome.error = True
-            outcome.result = f"Error executing tool '{tool}': {e}"
-            logger.error("Tool '%s' raised: %s", tool, e)
+            outcome.result = scrub_text(f"Error executing tool '{tool}': {e}")
+            logger.error("%s", outcome.result)
         outcome.duration_ms = int((time.time() - started) * 1000)
 
         # Native tools report their own failures as "Error..." strings rather than raising.

@@ -116,3 +116,8 @@ def test_the_models_reason_is_on_the_card_but_not_in_the_action_id(ws):
     reworded = {"command": "npm install", "reason": "installing dependencies as asked"}
     assert generate_action_id("execute_command", args) == generate_action_id("execute_command", reworded)
     assert RiskTier.LOW_RISK != dec.risk_tier
+def test_large_text_file_can_still_be_read_by_line_range(tmp_path):
+    path = tmp_path / "large.txt"
+    path.write_bytes(b"first\nsecond\n" + b"x" * (2 * 1024 * 1024))
+    assert "too large to read at once" in read_file(path.name, workspace_path=str(tmp_path))
+    assert read_file(path.name, 2, 2, workspace_path=str(tmp_path)) == "[Lines 2-2 in 'large.txt']\nsecond\n"

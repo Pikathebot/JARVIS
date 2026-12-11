@@ -591,21 +591,23 @@ def evaluate_kill_process_risk(pid_or_name: Any) -> tuple[RiskTier, Optional[str
 
 
 
-def _calendar_series(key: str) -> str:
-    """'every "DBMS lecture" (Mon, Wed until 20 Dec 2026, the whole series)' when ``key`` names one repeating event;
-    '' otherwise (no match, several, a one-off, or the calendar can't be read)."""
-    if not key:
-        return ""
+def _calendar_target(key: str, occurrence: str) -> str:
+    """Name the event and distinguish a dated occurrence from a whole series."""
+    ev = None
     try:
         from app.agent.tools import calendar_events as ce
 
         with ce.LOCK:
             ev, _ = ce._match(ce.load()["events"], key, ce._now())
-        if ev is None or not ev.get("repeat"):
-            return ""
-        return f"every \"{ev['title']}\"{ce._again(ev).replace(' (every ', ' (', 1)[:-1]}, the whole series)"
+        if ev and ev.get("repeat") and not occurrence:
+            schedule = ce._again(ev).replace(" (every ", " (", 1)[:-1]
+            return f'every "{ev["title"]}"{schedule}, the whole series)'
     except Exception:
-        return ""
+        pass
+    if occurrence:
+        name = ev["title"] if ev else key
+        return f'the single occurrence of "{name}" originally scheduled for {occurrence}'
+    return f'"{key}"' if key else "an event"
 
 
 @dataclass
@@ -752,8 +754,11 @@ def evaluate_tool_permission(
         effective_tier = RiskTier.HIGH_RISK
         target = _resolve_for_card(arguments.get("file_path") or arguments.get("path") or "", workspace_path)
         if target is not None and target.is_dir():
-            count = sum(1 for f in target.rglob("*") if f.is_file())
-            custom_reason = f"Moves the folder '{target.name}' and the {count} file(s) in it to the Recycle Bin."
+            from itertools import islice
+
+            entries = list(islice(target.rglob("*"), 1001))
+            contents = f"the {sum(entry.is_file() for entry in entries)} file(s) in it" if len(entries) <= 1000 else "its contents"
+            custom_reason = f"Moves the folder '{target.name}' and {contents} to the Recycle Bin."
         else:
             custom_reason = "Moves it to the Recycle Bin (restorable from there)."
         custom_reason += _outside_note(target, workspace_path)
@@ -764,17 +769,22 @@ def evaluate_tool_permission(
             effective_tier = path_tier
         target = _resolve_for_card(path, workspace_path)
         overwrite = str(arguments.get("overwrite", True)).strip().lower() not in ("false", "0", "no")
+        append_arg = arguments.get("append", False)
+        append = tool_name == "write_file" and (
+            append_arg == 1 or str(append_arg).strip().lower() in ("true", "1", "yes", "on", "t", "y")
+        )
         if chat_mode == ChatMode.FREEFORM and effective_tier == RiskTier.LOW_RISK:
             # The user's own folders, not a project sandbox: every change asks, once.
             effective_tier = RiskTier.CONFIRMATION_REQUIRED
-            replaces = target is not None and target.is_file() and (overwrite or tool_name == "patch_file")
+            replaces = target is not None and target.is_file() and (overwrite or append or tool_name == "patch_file")
             custom_reason = (f"{'Changes' if replaces else 'Saves a new file'} in your folders: {target}"
                              + (" (the old version is backed up first)." if replaces else "."))
-        elif (tool_name == "write_file" and overwrite and target is not None and target.is_file()
+        elif (tool_name == "write_file" and (overwrite or append) and target is not None and target.is_file()
                 and effective_tier == RiskTier.LOW_RISK):
             # Creating a file runs; replacing one asks (the old version is backed up first).
             effective_tier = RiskTier.CONFIRMATION_REQUIRED
-            custom_reason = f"Replaces the existing '{target.name}' (the old version is backed up first)."
+            change = "Appends to" if append else "Replaces"
+            custom_reason = f"{change} the existing '{target.name}' (the old version is backed up first)."
         elif effective_tier != RiskTier.LOW_RISK:
             custom_reason = (("Writes outside your home folder" if chat_mode == ChatMode.FREEFORM else "Writes outside this workspace")
                              if _outside_note(target, workspace_path)
@@ -850,8 +860,8 @@ def evaluate_tool_permission(
     elif tool_name == "calendar" and str(arguments.get("action", "")).strip().lower() in ("move", "delete"):
         effective_tier = RiskTier.CONFIRMATION_REQUIRED
         which = str(arguments.get("event") or "").strip()
-        series = _calendar_series(which)   # a repeating event: the card must say the whole series goes, not one week's
-        which = series or (f"\"{which}\"" if which else "an event")
+        occurrence = str(arguments.get("occurrence") or "").strip()
+        which = _calendar_target(which, occurrence)
         if str(arguments.get("action")).strip().lower() == "delete":
             custom_reason = f"Deletes {which} from your calendar (and Google Calendar)."
         else:

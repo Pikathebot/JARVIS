@@ -2,8 +2,8 @@
 remote request may reach.
 
 **Remote is decided by the server, never by the client.** The backend listens on a second loopback
-port (``REMOTE_PORT``, 8005) that nothing but ``tailscale serve`` forwards to; a request that arrived
-on that port is remote, whatever its headers say. The desktop app keeps talking to :8000, which this
+port (``REMOTE_PORT``, 18005) that nothing but ``tailscale serve`` forwards to; a request that arrived
+on that port is remote, whatever its headers say. The desktop app keeps talking to :18000, which this
 middleware leaves alone.
 
 **Pairing.** Desktop Settings asks for a pairing code (``new_pairing_code``: six characters, ten

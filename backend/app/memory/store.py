@@ -4,6 +4,7 @@ import time
 from typing import Any, Callable, Optional
 from sqlmodel import Session, select, col, func, or_
 
+from app.secret_scrubbing import scrub_data, scrub_text
 from app.database.models import (
     Project,
     Artifact,
@@ -485,7 +486,10 @@ class MemoryStore:
         # ("WORKSPACE") rewrote every FREEFORM or SYSTEM session's mode on its first message.
         self.get_or_create_session(session_id, chat_mode=None)
         now = time.time()
-        tool_calls_str = json.dumps(tool_calls) if tool_calls else None
+        content = scrub_text(content) if content else content
+        reasoning_content = scrub_text(reasoning_content) if reasoning_content else reasoning_content
+        attachment_text = scrub_text(attachment_text) if attachment_text else attachment_text
+        tool_calls_str = json.dumps(scrub_data(tool_calls)) if tool_calls else None
         token_estimate = max(1, len(content or "") // 4)
 
         with self._get_session() as session:
@@ -529,10 +533,10 @@ class MemoryStore:
 
                 for msg in messages:
                     role = msg.get("role", "user")
-                    content = msg.get("content", "")
+                    content = scrub_text(msg.get("content", "") or "")
                     name = msg.get("name")
                     tool_calls = msg.get("tool_calls")
-                    tool_calls_str = json.dumps(tool_calls) if tool_calls else None
+                    tool_calls_str = json.dumps(scrub_data(tool_calls)) if tool_calls else None
                     is_summary = 1 if msg.get("is_summary") else 0
                     token_est = max(1, len(content) // 4)
 
@@ -631,7 +635,8 @@ class MemoryStore:
         repair_attempt: int = 0,
     ) -> dict[str, Any]:
         now = timestamp if timestamp is not None else time.time()
-        args_json = json.dumps(args, sort_keys=True) if isinstance(args, dict) else str(args)
+        args_json = json.dumps(scrub_data(args), sort_keys=True) if isinstance(args, dict) else scrub_text(str(args))
+        error = scrub_text(error) if error else error
         with self._get_session() as session:
             try:
                 audit = session.get(ToolCallAudit, call_id)

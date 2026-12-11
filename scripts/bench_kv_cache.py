@@ -20,7 +20,7 @@ Examples (from the repo root, venv python)::
     python scripts/bench_kv_cache.py ppl  --model models/qwen3.5-4b/Qwen3.5-4B-UD-Q4_K_XL.gguf --text corpus.txt --kv f16 q8_0 q4_0
 
 The script is deliberately standalone (stdlib + httpx + pynvml, both already in the venv) so it can
-be run with the backend stopped; it uses port 8011 so it never collides with the live server on 8001.
+be run with the backend stopped; it uses port 8011 so it never collides with the live server on 18001.
 """
 
 from __future__ import annotations

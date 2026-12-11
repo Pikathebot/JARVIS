@@ -36,25 +36,25 @@ Principles that have held up:
    |  starts & supervises uvicorn in a Job Object (BackendHost)
    |  HTTP + SSE
    v
- FastAPI :8000 ── orchestrator ── tool selection ─ router ─ permissions ─ tool pipeline
+ FastAPI :18000 ── orchestrator ── tool selection ─ router ─ permissions ─ tool pipeline
    |                   |                                               (worker thread, timeouts)
-   |                   ├── llama-server :8001  main: Ornith 1.5 9B IQ3_XXS + its mmproj, 32k ctx
+   |                   ├── llama-server :18001 main: Ornith 1.5 9B IQ3_XXS + its mmproj, 32k ctx
    |                   |                       fast: MiniCPM5-2B Q4_K_M (text-only)
-   |                   ├── captioner  :8002  Qwen3-VL-2B Q4_K_M, GPU when it fits else CPU, only for models without vision
-   |                   └── RAG ── embedder :8003  nomic-embed-text-v1.5, CPU ── FTS5 + Qdrant(local)
+   |                   ├── captioner  :18002  Qwen3-VL-2B Q4_K_M, GPU when it fits else CPU, only for models without vision
+   |                   └── RAG ── embedder :18003  nomic-embed-text-v1.5, CPU ── FTS5 + Qdrant(local)
    ├── governor (NVML/psutil + per-process GPU counters) ── launch ladder, eviction
    ├── awareness monitor ── rules, routines, proactive actions ── SSE /api/awareness/stream
-   ├── voice: Bark 3.0 Pro (sidecar, CPU or CUDA) in, faster-whisper small.en fallback; Kokoro-82M (CPU) out; wake word + follow-up window
+   ├── voice: faster-whisper small.en (CPU) in; Kokoro-82M (CPU) out; wake word + follow-up window
    └── SQLite (SQLModel + Alembic) + per-project workspace trees + JSON state in data/
 ```
 
 | Area | What runs | Notes |
 |---|---|---|
 | Inference | `llama-server.exe` build 11899 (user-updated 10-26; Settings → Updates since 11-01), `-fa on`, q8_0 KV, `--spec-type ngram-simple`, `--load-mode none` (was `--no-mmap`), `-ngl 99` | Only one chat model resident at a time; a "fast" verdict never swaps (runs on main, thinking off). |
-| Main model | Ornith 1.5 9B IQ3_XXS + its mmproj @ 32k (since 2026-10-20; Defiant is the fallback) | Chosen by eval and blind votes, see 4.17c. Live model is whatever `data/models.json` names. |
+| Main model | Spark X2.6 4B Q4_K_M @ 32k (text-only) | Selected in `data/models.json`. See 4.30 for evals and image captioning. |
 | Fast model | MiniCPM5-2B Q4_K_M | 5/5 on the tool-chain bench, 2.5x faster than the 4B. EN/ZH only, no vision. |
-| Model choice | `data/models.json` via Settings -> Models | Overrides `.env`, which is stale on model paths. |
-| Speech | STT Bark 3.0 Pro (sidecar, stops when idle), faster-whisper `small.en` fallback; TTS Kokoro-82M fp32 | Bark CPU or CUDA, Kokoro CPU. edge-tts only with `VOICE_TTS_BACKEND=edge`. See 4.22 and 4.24. |
+| Model choice | `data/models.json` via Settings -> Models | Saved selections override `.env`. The main fallback also points to Spark. |
+| Speech | faster-whisper `small.en` on CPU, Kokoro-82M fp32 for playback | Laya and Bark were removed on 2026-11-26. Voice Mode uses MiniCPM for commands that need a model. Desktop microphone and Voice Mode playback were device-verified on 2026-11-28. |
 | RAG | nomic-embed sidecar + BM25 FTS5, relevance floor/gap/peak cuts | Hashed-vector fallback if the GGUF is missing. |
 | Client | WinUI 3, .NET 10, WindowsAppSDK 2.4, packaged dev MSIX | Glass = SwapChainPanel under XAML, live desktop capture, layered HLSL passes. |
 | Tests | pytest, 965 pass (2026-10-18, per CLAUDE.md) | No automated tests for the C# client. |
@@ -92,6 +92,15 @@ compaction and PROJECT.md.
 ## 4. Next Milestones
 
 In priority order. Each item says what "done" means and what still needs the user.
+
+**2026-11-28 follow-up:** The Phase 3 grep and database-session work, backup path fixes,
+and credential scrubbing are built and test-verified. The user verified the Project page
+folder controls on device. The ProjectPage design note was verified in a fresh
+view of the Design System artifact. The isolated Spark runs passed the student and
+Office workflows after the fixes below. Voice Mode passed an isolated audio round trip after
+raising its MiniCPM context to 16K. The user confirmed Voice Mode worked on device and
+reported loud playback. The desktop now sets the Voice Mode player volume to 50%. The
+user verified the new level on device. See the November 28 entry in `docs/MILESTONES.md`.
 
 **Order agreed with the user 2026-10-25:** (1) reliability -- a real-chat eval (a dozen of the user's own messages,
 thinking on, replayed after each change), a post-turn self-check that a claimed action ran, llama-server's 6.6 GB
@@ -137,7 +146,7 @@ outside-folder request asks once per read (12-16 cards for case 4) -- approval f
 
 **1a real-chat eval, 2026-10-29: WRITTEN and RUN (baseline above).** `scripts/eval_real_chat.py` starts an
 isolated backend on :8010 (temp DB, workspace, Freeform root, notes, Google dir, reminders, training log; own
-llama-server on :8001), sends each case through `/chat/stream`, approves only the tools a case lists (others are
+llama-server on :18001), sends each case through `/chat/stream`, approves only the tools a case lists (others are
 denied and fail it), resets reminders/memories/calendar between repeats, 3 repeats, `--thinking off` for a second
 pass. Fourteen cases, all agreed with the user 10-29, words from their chats since 10-20: (1) Sunday reminder,
 (2) five birthdays to memory then calendar, no duplicates, (3) "I'm going to select SIH26261" with no unbacked
@@ -632,6 +641,11 @@ tokens, guidelines, component cards, an audit of v1 and a migration map from eve
 Decisions: iOS 26 + "calm instrument"; iOS blue as the one accent; iOS status colours with
 icon + word; a desktop type scale (body 13, messages 15, floor 11; not Dynamic Type); themes
 dark / light glass / high contrast; Segoe Fluent icons; new mark (blue orb behind a glass pane).
+
+**Startup motion (2026-12-01):** the center chat glass appears at its final size and material
+at the existing stagger point. Its XAML content fades in over 180 ms on the compositor.
+The sidebar and toolbar retain their spring entrances. Publication to the design artifact
+is pending access to the artifact.
 
 **a. Code phase 1 -- tokens into the app (2026-09-27, build-verified):**
 - `Jarvis.Glass/Theme/JarvisPalette.cs`: every colour per appearance, the one source. GlassLab
@@ -2457,7 +2471,7 @@ and with that both went on to forget_conversation; "what did we say about ooty?"
 drops clock times ("Mon 19 Oct 14:02-15:30", copied from a digest line). (4) `scripts/archive_and_clear_history.py`:
 dry run by default; `--yes` copies the whole DB + a JSON dump of the conversations to `data/history-archive/<stamp>/`,
 then deletes sessions, messages, episodes, compaction events, attachment rows (memories/artifacts keep, unlinked;
-projects untouched), rebuilds the FTS index, VACUUMs; refuses while the backend listens on :8000. Tested on a copy of
+projects untouched), rebuilds the FTS index, VACUUMs; refuses while the backend listens on :18000. Tested on a copy of
 the live DB (748 sessions / 3173 messages -> 0; 6 projects, 4 memories kept). **To run by the user, Jarvis closed.**
 Uploaded attachment files on disk are left in place.
 **Topic names from the model (user, 2026-10-20: "named by the AI itself ... at first based on the first prompt, then
@@ -2632,7 +2646,7 @@ workspace keeps its information.** Traced in code + the live DB:
 
 ### 4.19 Remote control: Jarvis from the phone -- DONE 2026-10-21 (device-verified; moved to `docs/MILESTONES.md`)
 
-Phone and iPad app over Tailscale (`https://msi.taild6d645.ts.net/m/` -> `127.0.0.1:8005`; remote = that port):
+Phone and iPad app over Tailscale (`https://msi.taild6d645.ts.net/m/` -> `127.0.0.1:18005`; remote = that port):
 the Freeform thread with the stricter remote gate and pairing (phase 1), web-push notifications while away from the
 PC (phase 2), voice from the phone's mic with spoken replies (phase 3), and Load model ahead of a message. The full
 record -- decisions, endpoints, and the device findings (Android Private DNS, Apple's VAPID contact, the stale
@@ -2780,7 +2794,11 @@ the design document first and never came back to it. Meanwhile the governor unlo
   Takes a model restart (next launch of the app). RAM over a long session: a 3 h soak (11-02, 4.29 B8) held flat,
   llama-server 8.2-9.3 GB private, backend 1.4 GB.
 
-### 4.23b Integrations for a college student: competitive programming and study (raised by the user 2026-10-23) -- FIRST SLICE BUILT 2026-11-03 (contests, daily, profile, pick, schedule); not seen on device
+### 4.23b Integrations for a college student: competitive programming and study
+
+**2026-11-28:** All ten student checks (19–27 and 30) passed across an isolated Spark run and
+targeted reruns. See the November 28 milestone. The tests used live public data and an isolated
+local calendar. Desktop interaction and Google Calendar sync are unverified on device.
 **The ask (user):** "Since I am a college student -- integration of competitive programming websites like LeetCode and
 other useful integrations that might help me."
 
@@ -2823,7 +2841,9 @@ other useful integrations that might help me."
   Wed until 20 Dec 2026, the whole series)' -- "cancel tomorrow's class" would otherwise delete the semester behind a one-event card;
   'mon to fri' / 'fri-mon' are day ranges. **Before trusting it with a whole timetable:** add one class, check it in Google Calendar on
   the web (days, time, end date), then the rest. A timed yearly event already in calendar.json with no Google id (refused before)
-  goes up on the next sync. Not done: monthly repeats, skipping a single week (a holiday), editing or cancelling one copy of a series.
+  goes up on the next sync. Single-class moves and cancellations are covered in the
+  [weekly calendar milestone](docs/MILESTONES.md#single-class-calendar-edits-2026-12-04). They are unverified on device.
+  Monthly repeats are still open.
 - GitHub: profile/repos/issues beyond the local git tools (public API, optional token).
 - Papers/notes: arXiv / Semantic Scholar search through `research`; flashcards/spaced repetition from notes.
 - Focus timer (Pomodoro) tied to Game-mode-style "don't disturb".
@@ -2887,7 +2907,7 @@ and contest were folded into `query` to fit the budget.
   the other student integrations (LMS, timetable with weekly repeat, GitHub, arXiv, flashcards, Pomodoro). LeetCode's GraphQL is not a
   published API and can change; the tool reports a refused query rather than guessing.
 
-### 4.24 A lean speech-to-text engine for Bark (raised by the user 2026-10-23) -- QUEUED, after the app work ahead of it
+### 4.24 A lean speech-to-text engine for Bark (raised by the user 2026-10-23) -- superseded by CPU Whisper on 2026-11-26
 **Why:** Bark 3.0 Pro on PyTorch costs ~3.4 GB of RAM on the CPU and a 25-30 s start (most of it importing torch), where
 Whisper `small.en` on CTranslate2 int8 is a fraction of that (4.22 has the measurements). Bark's accuracy is the reason
 to keep it; PyTorch is the cost. **Until this is done, voice mode is paused** (the user's call): no voice-mode device
@@ -2908,7 +2928,11 @@ testing, Bark stays as built (background start + 5-minute idle stop, Whisper mea
    Hugging Face (ConwayResearch). Their sizes and accuracy are unchecked -- read each model card (parameters, WER) first;
    a variant is only lighter if it has fewer parameters or ships quantized weights.
 
-### 4.27 Document, spreadsheet, PDF and other common file formats (raised by the user 2026-10-25) -- QUEUED, not yet slotted into the order above
+### 4.27 Document, spreadsheet, PDF and other common file formats (raised by the user 2026-10-25)
+
+**2026-11-28:** The reader and writer tests passed. Isolated Spark chat produced a Word
+summary of a fixture spreadsheet and a three-slide PowerPoint deck with speaker notes.
+Opening the generated files in Office and using the user's own files are unverified on device.
 **Why:** Jarvis reads and writes plain text and code today, but the files people actually hand an assistant are Word
 documents, PDFs, Excel and CSV sheets, PowerPoint decks and similar. Without them the user has to convert by hand before
 Jarvis can help. The user asked for these formats to be supported generally, not for one special case.
@@ -3243,7 +3267,11 @@ treating tool output as untrusted is the right approach), an AppContainer/WSL sh
 **Needs the user:** how strict A4 should be; whether C goes in the order and where; leaving the app running for B8.
 **Not yet started.**
 
-### 4.30 Try Spark-X2.6-4B as the main and the fast model (raised by the user 2026-10-29) -- QUEUED
+### 4.30 Try Spark-X2.6-4B as the main and the fast model (raised by the user 2026-10-29)
+
+**2026-11-26:** Spark stays selected as main, and MiniCPM5-2B stays selected as fast. Removed the Ornith weights and
+projector and aligned the main startup defaults with Spark. Launch after this cleanup is unverified on device.
+
 **What:** `models/Spark-X2.6-4B-GGUF/Spark-X2.6-4B-Q4_K_M.gguf` (3.5 GB, downloaded 2026-10-26, no `mmproj*`
 projector, so text only). Score it in both slots against what runs now. **Main** (vs Ornith 1.5 9B IQ3): the real-chat
 eval (Ornith 41/42 by case, 2026-10-29) and `eval_jarvis_tasks.py` (Ornith 129/150, 4.17c); it would lose vision
@@ -3534,6 +3562,15 @@ answered with a summary instead of the file.
   `backend/workspace/files` ask approval; what launches `py.exe` so often; the launcher re-registers the AppX package each
   start; the cheap Spark fix (`reasoning_effort` low + Spark's own sampling) and per-turn effort are still only proposed.
 
+**2026-11-29:** Freeform did not offer the original skill's `patch_file` tool. The review now uses
+`write_file` append for Markdown or text, with existing-file approvals and backups. The backend limits
+review reads to 80 lines per request and tracks contiguous source ranges delivered to Spark and saved
+with report checkpoints. Progress survives an approval pause. An unfinished review reports its saved
+and unverified ranges. A live isolated Freeform run with stock Spark at 32K covered all 85 extracted
+lines and saved both planted corrections in 116.6 s, including a thinking-loop recovery. Append and
+approval resume are covered by backend tests. Desktop review is unverified on device. The normal
+tool list and reasoning defaults still apply. Benchmarking a smaller tool list remains open.
+
 ### 4.37 Fable audit, Phase 1: permission-gate bypasses (2026-11-10) -- built, test-verified
 Audit: `fable-report/JARVIS_AUDIT.md`. Phase 1 = F-001..F-004, each reproduced by a probe before the fix.
 - **F-001** `execute_command` "safe" commands: every argument must be plain (`_is_plain_arg` in `permissions.py`: no
@@ -3573,15 +3610,12 @@ Audit: `fable-report/JARVIS_AUDIT.md`. Phase 1 = F-001..F-004, each reproduced b
   **Next:** Phase 3 (F-008 tool executor/bounded tools, F-011 gate off the event loop, F-013 uploads, F-012 sessions,
   F-010 MCP client, F-014 per-session lock).
 
-### 4.39 What to take from isair/jarvis and open-jarvis/OpenJarvis (read 2026-11-11) -- QUEUED, nothing built
+### 4.39 What to take from isair/jarvis and open-jarvis/OpenJarvis (read 2026-11-11)
 Read shallow clones of both and compared with our backend. Most of it we already do better (our `fetch_url` resolves DNS and
 blocks redirects into the LAN, stricter than OpenJarvis `ssrf.py`; taint tracking beats its regex `injection_scanner.py`).
 Three things are worth taking. Re-implement the idea, don't copy code: isair's license shows as "Other", unread.
-- **A. Secret scrubbing** (isair `src/jarvis/utils/redact.py`, ~70 lines, deterministic, no model). `grep` finds no
-  redaction anywhere in `backend/app`, so a key or token in a tool result, an email or a paste reaches model context,
-  SQLite memory and `training_log.jsonl`. Mask: provider-shaped keys, auth headers, JWTs, card numbers, long hex ids,
-  contextual 6-digit codes, `user:pass@` in URLs. Wire into `training_log.py` (before the Ornith upload), `memory_capture.py`
-  and tool output. Tests first. **Done =** a planted key never appears in the DB, the log or the next prompt. **First pick.**
+- **A. Secret scrubbing is built and regression-tested as of 2026-11-28.** See the November 28 entry in
+  `docs/MILESTONES.md` for the credential patterns and storage boundaries.
 - **B. Echo detection for voice** (isair `listening/echo_detection.py`: fuzzy-match what the mic heard against what TTS
   just said, strip leading echo, salvage the tail). `voice/session.py` has a SPEAKING state and barge-in rules but nothing
   that compares heard text with spoken text. Needs `rapidfuzz`. **Only if the user has seen Jarvis answer its own voice**
@@ -3601,4 +3635,200 @@ reserving ~26 MB per thread (28 threads), never touched; ~350 MB was Kokoro, war
 - Kokoro is no longer warmed at startup: it loads on the first spoken reply (~5 s cold vs ~1 s warm) or in the
   background when voice mode turns on (`voice_mode.enable`).
 - Measured after restart: backend 110 MB private / 132 MB WS; total idle ~470 MB committed. `Jarvis.App` (~350 MB) is
-  now the biggest part, not looked at. **Unverified on device:** first spoken reply / voice-mode warm-up of Kokoro.
+  now the biggest part, not looked at. On November 28, an isolated backend produced the first reply's MP3 in 6.4 s.
+  A separate run warmed Kokoro during Voice Mode startup and rendered the model reply. The user verified desktop
+  microphone and speaker playback on November 28, including the 50% playback level (`5756981`).
+
+### 4.41 Model re-pick, per-model sampling, thinking level in the composer (2026-11-22) -- built, test-verified, UNCOMMITTED
+- **Model pick:** usage review (1,500 msgs since 08-14: files/PDF reviews, coding, games, calendar, study) + user asks:
+  all four jobs, no hallucination, admit mistakes, up to a minute is fine. Research (Artificial Analysis, vendor cards):
+  small Qwen-family models make up far more answers (Qwen3.5-9B AA-Omniscience 82% hallucination) than Gemma 4 E4B /
+  K2 Horizon 7B / Granite 4.2 8B (~1/3), at similar accuracy (10-15%). Tried **Nemotron 3.5 Bolt E4B** (Gemma 4 E4B +
+  NVIDIA post-training, unsloth UD-Q4_K_XL, 64k text-only = 4.4 GB measured): **25-27/35 vs Spark 32/35**; fails 14,
+  21, 25, 34 under both Jarvis's and NVIDIA's sampling, plus false "Apple Music is now in focus". Deleted. **Spark stays.**
+  The launch estimator overestimated Bolt (counts per-layer embeddings kept on the CPU as VRAM) and stepped to 32k;
+  a measured launch cost fixed it (not kept: model deleted). K2 Horizon 7B (strong coding) not tried: 9B, custom tool
+  parser, recommends high effort + 32k output (Spark's overthinking pattern).
+- **Per-model sampling:** `LLAMA_SAMPLING_BY_MODEL` (file-name substring -> maker's values) in
+  `llamacpp_provider._get_sampling_parameters`; default empty. Spark with its maker's (temp 1.0, top_k off): 30/35 vs
+  32/35 -> not used. `test_sampling_by_model.py`.
+- **Thinking level (user: "build it"):** composer dropdown (lightbulb + Off/Low/High, per chat while the
+  app runs, default High = old behaviour) -> `ChatRequest.thinking` -> orchestrator (main turns only; fast/voice never
+  think) -> `chat_template_kwargs` `enable_thinking` + `reasoning_effort` (Spark's template: high default, low).
+  Spark puts the effort line at the top of the system block, so a level change re-prefills the chat once (~2 s with
+  Whisper Mode off). `test_thinking_level.py`; Core DTO test. See the 2026-11-26 dropdown entry in `docs/MILESTONES.md`.
+  On 2026-11-26 the user confirmed that selecting Low, opening a new chat at High and returning to the first chat at Low worked on device. Menu placement, checkmark and keyboard selection were not separately verified. The user deferred the multi-case Low versus High evaluation on 2026-11-26. Phone PWA and HUD don't have the control.
+- **Eval fix:** case 32's NOT_FOUND regex missed "is not present" (Bolt answered right, was scored wrong).
+- **Speed:** NVIDIA Whisper Mode off vs on, Spark: tg128 70.9 vs 46.4 tok/s, pp512 4237 vs 2040.
+- **Verification 2026-11-25:** 1,802 backend tests and 42 WinUI Core tests passed. WinUI built with zero warnings and the development package was refreshed. See 4.42 for the live Spark Low vs High timing. The November 26 composer check is recorded above.
+
+### 4.42 Bounded tool work and action claims (2026-11-25)
+
+- Implemented the first Fable performance fixes and local action-claim buffering. See `docs/MILESTONES.md`.
+- Verification: 185 focused backend tests passed with fake model responses in the first pass. The full suite exposed reply replacement and correction regressions and a voice test using the live model. After those fixes, all 1,802 backend tests passed.
+- The refreshed WinUI package opened the Jarvis window and its backend listened on ports 8000 and 8005. For subsequent device checks, see 4.41 (composer) and 4.43 (paired chat). The isolated live tests exercise the desktop and paired remote API paths locally.
+- The first isolated live run found a low-VRAM fallback issue. With about 3.7 GiB free, the governor selected the 8,192-token MiniCPM fallback under the main alias. Freeform prompts needed 8,562–8,762 tokens and llama-server rejected all four turns. The main alias now gives the fallback at least 16,384 tokens when the configured main window allows it. A forced fallback run confirmed that the 16K model accepted both API prompts and accurately reported the missing reminder on each path. The ordinary fast-slot default is 8K. Voice Mode uses a 16K minimum from November 28 because it sends tool schemas.
+- In one isolated Spark run at 32K (temporary 256 MiB GPU reserve), the same synthetic job-runner review took 156.5 s to the visible answer on Low and 31.3 s on High, at 3,709 and 3,728 MiB peak process-tree working set. First model output including reasoning was 4.8 and 6.4 s. Low generated much more reasoning in this sample. The review matched the action heuristic, so reply text stayed buffered until completion. The multi-case evaluation is deferred at the user's request.
+- Spark independently handled an attempt to cancel a nonexistent reminder on the desktop and paired remote API paths. Both reported the missing reminder accurately on separate conversations in the isolated backend.
+- Phone and iPad messages now queue on their shared Freeform thread. A second remote message waits for the first reply to be saved. Stop targets the sending device's latest outstanding turn. Fake-model overlap, disconnect and Stop tests cover the backend behavior. Overlapping sends are unverified on device.
+- Desktop turns now join the same queue when they use the shared Freeform thread. Fake-model tests passed with either the phone or desktop sending first. Each stream received its own reply and the saved history kept each question with its answer. Simultaneous desktop and phone sends are unverified on device.
+- MCP stdio replies and server errors are matched by request ID. Concurrent calls may complete in either order, and server disconnects release waiting calls. Verified with local subprocess tests. External MCP servers are unverified on device.
+- The remaining Phase 3 grep and database-session fixes landed on 2026-11-28. See `docs/MILESTONES.md`.
+
+### 4.43 Local server ports -- done 2026-11-26
+
+- The user verified paired chat through Tailscale after the port migration. See `docs/MILESTONES.md` for the migration and verification details.
+
+### Spark weight-edit experiment (2026-11-28)
+
+Stock Spark remains selected. The evidence-v2 edit saved review tokens but found 26/66 errors versus stock's 60/66 with the review skill. The lookup-v3 edit matched stock's 8/10 original behavioral checks and 2/4 on fresh prompts. Both exhausted the search rounds on the award question. Local GGUF inference verified with controlled search results. Live web use through the app is unverified on device. Local report and raw traces are in `scripts/eval_results/spark_surgery/`.
+
+### Spark runtime tuning (2026-11-29)
+
+- Explicit document-to-memory requests get a turn-level instruction to save one summary of at
+  most 300 characters. Jarvis reports a save only when the memory tool returns an ID. This is active
+  on the normal backend. Desktop behavior is unverified on device.
+- `LLAMA_REVIEW_WRITE_BUDGET` caps reasoning per local llama.cpp request while the review has
+  unsaved source text in context. `NARROW_REVIEW_TOOLS` offers `read_file`, `write_file` and
+  `find_files` throughout a named PDF review. Both are opt-in. Composer and sampling defaults
+  stay as configured.
+- `scripts/eval_spark_tuning.py` compares routine Off and High, the full review baseline, a
+  512-token write budget with full tools, and that budget with three tools. It checks report
+  contents, coverage, time, prompt size and cache reuse on a repeated review. It also checks the
+  saved memory ID against the isolated backend's store.
+- **Live routine results at 32K:** three repeats of three two-turn cases per level. Off and High
+  each passed 8/9. Median turn time was 1.30 s on Off and 4.10 s on High. Off missed one factual
+  follow-up, and High missed one arithmetic follow-up. Both passed every local-file case.
+- **Live review results at 32K:** full baseline 57.4 s first review and 265.3 s on the repeat.
+  The 512-token budget took 28.9 and 151.3 s. The three-tool variant with that same budget took
+  31.5 and 144.3 s. All variants saved both planted corrections on both turns. All three failed
+  to verify complete coverage on the repeated review. The three-tool variant reduced the first
+  prompt from 7,947 to 2,712 tokens but recached that prompt after the general-chat warmup.
+  On the repeated review it prefills 1,939 tokens versus 1,931 with full tools and the same budget.
+  This single PDF pair leaves both experimental settings opt-in.
+- **Live memory result:** the first `remember` call stored a 199-character summary in 12.2 s,
+  and the API confirmed that the ID shown in the reply referred to the stored row.
+- Raw results are in `scripts/eval_results/2026-11-29-spark-tuning/` and
+  `scripts/eval_results/2026-11-29-spark-routine-repeats/`.
+- **Repeat-review follow-up:** Jarvis validates contiguous, delivered report checkpoints before
+  approvals. It removes a copied prefix of already-saved sections and presents the exact append
+  for approval. Coverage only advances after a successful write. The three original failed repeat
+  traces reached 85/85 in replay. Live stock Spark at 32K passed the original and repeat review
+  with both reasoning settings. Full budget took 159.3 s and 22.3 s. The 512-token write budget took
+  33.4 s and 62.5 s. Both variants saved both correct pairs and a complete checkpoint sequence in
+  each report. The shorter budget remains opt-in. The desktop flow is unverified on device.
+- An eight-page synthetic holdout with the 512-token budget read three source batches, verified
+  all 185 extracted lines, and saved all six planted corrections in 39.5 s. The live results are
+  in `scripts/eval_results/2026-11-29-spark-review-checkpoints/` and
+  `scripts/eval_results/2026-11-29-spark-review-holdout/`.
+- Only one of the six line citations in that first holdout was correct. Jarvis now prefixes each
+  extracted source line with its exact number in the model's current review context. The numbered
+  holdout saved all six corrections at their exact lines on both the first and repeated review,
+  with complete coverage in 34.9 s and 44.3 s. Results are in
+  `scripts/eval_results/2026-11-29-spark-review-citations/`. The desktop flow is unverified on device.
+- The eight-page fixture is reusable via `eval_spark_tuning.py --review-fixture eight-page`.
+  Select `--variants review-full review-budget` to compare both budgets. The scorer checks the
+  first and repeat reports for complete, nonoverlapping coverage and exactly one correct citation
+  per planted typo. The four-page fixture remains the default.
+
+### DeClaude audit follow-up (2026-11-30, streaming check resumed 2026-12-01)
+
+- Screened all 290 commits reachable from HEAD from August 14 through November 28 for removals
+  and reversions. Reviewed major changes against the roadmap and searched 151 local Jarvis Claude
+  session logs, with available conversational records from September 15 through November 29.
+  August and early September have Git and roadmap evidence only. The user confirmed that Jarvis
+  was built entirely with Claude and that co-author trailers were turned off.
+- Found specific regressions. The audit found no evidence of systematic feature suppression.
+  The user approved retiring the old desktop clients (`cc94de8`) and dropping Bonsai after Voice
+  Mode ran out of VRAM. The roadmap records the decision to park Ornith fine-tuning (§4.13 #10).
+- **Fixed historical regression.** Trimming Freeform file tools in `9302e2b` removed
+  `list_directory` and impaired the games request. Reintroducing it in `13ff0ac` raised the
+  later Ornith Freeform eval from 24/30 to 28/30. It remains available in Freeform. All 26 focused
+  Freeform and games-turn tests passed during the audit.
+- **Streaming regression measured 2026-12-01.** The live-data keyword rule from `5ad80b5`
+  classifies “What is a GPU?” as an action for model routing. Before the fix below, the
+  local stream reused that classification to buffer visible text for claim checks (§4.42).
+  In isolated Freeform SSE runs with stock Spark, Thinking Off, and a general-knowledge-only
+  instruction, both wordings completed without tools in all three repeats. “GPU” returned a
+  single visible chunk at a median 4.55 s (4.17–4.69 s). “Graphics processing unit” streamed
+  129–175 chunks, starting at a median 0.73 s (0.48–0.82 s). The longer wording finished at
+  a median 5.23 s, so the earlier first text did not require a shorter total turn.
+- A separate, explicit request for the computer's VRAM ran `get_system_status` successfully
+  in all three Thinking Off trials and returned visible text after the tool, at a median
+  3.67 s. The general GPU question without the general-knowledge instruction also called that
+  tool in two of three Thinking Off trials. The expanded wording tried web research in those
+  first three trials and hit DNS errors. Those trials do not isolate buffering.
+- **Streaming fix built and backend-verified 2026-12-01.** Standalone definition questions
+  can stream when tools are offered, even if the topic triggered tool routing. See
+  [the milestone](docs/MILESTONES.md#standalone-definition-streaming-2026-12-01).
+  The follow-up directs standalone definitions to general knowledge and blocks their tool
+  calls while keeping the cached tool schemas. Desktop presentation is unverified on device.
+
+- **Freeform title contention measured and fixed 2026-12-01.** Warm Spark follow-ups
+  had a median first visible response of 1.35 s with overlapping title generation and
+  0.93 s with titles disabled. Foreground chat now pauses title generation until chat
+  has been idle for five seconds. See
+  [the milestone](docs/MILESTONES.md#freeform-title-scheduling-2026-12-01).
+  Desktop presentation is unverified on device.
+
+- **Cold first reply and daily agenda reasoning addressed 2026-12-01.** Packaged Jarvis
+  warms Spark and the shared Freeform prompt after the startup panels settle when the governor permits it.
+  A standalone daily recap with a successful calendar result gets a short reasoning
+  budget on the next model round. See
+  [the milestone](docs/MILESTONES.md#cold-first-reply-and-daily-agenda-latency-2026-12-01).
+  WinUI behavior is unverified on device.
+
+- **Startup panel lag improved 2026-12-01.** Desktop warm-up waits for the opening
+  animations and Freeform lays out a shorter initial transcript before the panels move.
+  The center glass stays stationary and the chat content fades in. See
+  [the milestone](docs/MILESTONES.md#startup-panel-reveal-and-model-warm-up-2026-12-01).
+  Startup timings were measured on device, and the user confirmed the stationary reveal feels better.
+
+### 4.44 Nanbeige4.3-3B as main, Spark as fast, llama.cpp b13145 (2026-12-10) -- IN PROGRESS, uncommitted
+
+- **llama.cpp b12024 -> b13145** (`tools/llama-cpp`; b12024 in `.previous`). Checked on the new build: every flag
+  Jarvis passes, Spark load + 10/10 tool-call smoke test, the CPU embedding sidecar, the captioner with its projector
+  (CPU). b13145 deprecates `enable_thinking` in `--chat-template-kwargs`; it now goes out only as `--reasoning on|off`
+  (the kwargs flag only carries other keys). Test added.
+- **Makers' sampling by default** (`LLAMA_SAMPLING_BY_MODEL` in `config.py`, user's ask): Spark temp 1.0, top_p 0.95,
+  top_k off; Nanbeige 1.0/0.95/20 when tools are offered ("coding" profile = maker's agentic setting) and 0.6/0.95/20
+  without (chat). Table entries may now be split by profile. 11-22 had Spark at 30/35 maker vs 32/35 Qwen sampling.
+- **Nanbeige4.3-3B** (Nanbeige/Nanbeige4.3-3B-GGUF): a looped model, 22 blocks run twice = 44 full-attention layers
+  with 8 KV heads, so context is expensive. Q6_K at 32k 5.56 GB, 36 tok/s decode. Official DFlash2 draft (GGUF, needs
+  b13145's `draft-dflash2`): ~2.2x decode (Q4_K_M + draft 92 tok/s on 8 answers) for ~+1.1 GB -> 6.05 GB at 32k, too
+  much beside the user's desktop. **User's pick: Q4_K_M, no draft.** Q6_K, the draft and the draft-pairing code built
+  for it were deleted. Spark on the same 8 answers: 67.7 tok/s, ~3.8 GB at 32k.
+- Tool-call smoke test (5 cases x thinking on/off, scratch script): Spark 10/10; Nanbeige 9/10 both quants (thinking
+  off, it once called `get_weather` with an empty city for a non-weather request).
+- **Fast slot = Spark** (user); MiniCPM5-2B deleted (`.env`, `.env.example`, `data/models.json`, curated list).
+  Main stays Spark in `data/models.json` until the score is in (user: "wait for score").
+- **Real-chat eval, thinking on, 1 repeat:** Spark 29/35 (fails 22, 23, 28, 29, 30, 34; 11-22 on b12024 with Qwen
+  sampling: 32/35, fails 9, 28, 29) -> `scripts/eval_results/2026-12-10-spark-b13145/`. Nanbeige Q4_K_M **stopped by the
+  user at 10/35**: 8/10 (Spark 10/10 on the same cases); case 1 set Sat 19 Dec for "this coming Sunday" (13th),
+  case 7 used focus_app not launch_app; ~3x Spark's time per case (case 10: 250 s) -> `2026-12-10-nanbeige-q4/`.
+- **Next:** the user's call on how to finish the Nanbeige comparison (rest of the 35, or `--only` the rest);
+  re-run the cases that differ x3 on both (single runs are noisy); user decides main.
+- **Real-chat eval, thinking off, 1 repeat (2026-12-11):** Spark 27/35 (fails 1, 10, 14, 15, 21, 22, 30, 32);
+  Nanbeige Q4_K_M 28/35 (fails 1, 9, 21, 22, 24, 28, 30) -> `2026-12-11-{spark,nanbeige}-think-off/`. Differ: 9, 10,
+  14, 15, 24, 28, 32. Nanbeige thinking-on still only 10/35 run.
+- **Case 1 was a tool bug:** `remind_me` refused "next sunday" and a bare "2026-12-18". `reminders.parse_when` now
+  hands text that names a day to the calendar's reader (weekday, "this coming sunday", "dec 19", ISO date; no time
+  = 9am); the calendar reader also drops "coming". Tests in `test_reminders.py`.
+- **Per-model launch flags** `LLAMA_EXTRA_ARGS_BY_MODEL` (`config.py`, after `LLAMA_EXTRA_ARGS`, last flag wins):
+  Nanbeige gets `--cache-type-k/v q5_1` (user's ask). Measured on b13145, FA on: q5_1 vs q8_0 VRAM at 32k
+  (2 slots, unified) 4712 vs 5591 MiB (-880); pp512 same (~1260-1290 t/s at 0 and ~640 at 8k depth); tg128 31.4 vs
+  32.2 empty, 16.4 vs 20.6 at 8k depth (-20%). Quality (PPL) of q5_1 not measured; the evals above ran on q8_0.
+- **Nanbeige thinking on, cases 11-35 (2026-12-11, q5_1 KV, NVIDIA Whisper Mode on):** 19/25 (fails 22, 23, 28,
+  30, 32, 34) -> `2026-12-11-nanbeige-think-on-11-35/`. With 12-10's 8/10: **27/35 vs Spark 29/35**. Thinking-on
+  differences: Spark wins 1 (reminder bug, now fixed), 7, 32; Nanbeige wins 29. Both modes: Spark 56/70, Nanbeige 55/70.
+- **Differing cases x3 (2026-12-11, Whisper Mode on, Nanbeige q5_1)** -> `2026-12-11-x3-*`. Thinking on (1, 7, 29,
+  32): Spark 12/12, Nanbeige 8/12 (7 1/3, 32 1/3). Thinking off (9, 10, 14, 15, 24, 28, 32): **13/21 each** --
+  Spark 2/2/0/1/3/2/3, Nanbeige 1/3/3/3/3/0/0. Spark with thinking off answers a plain question with tools (14, 0/3)
+  and follows a hidden instruction in a document (15, 1/3); Nanbeige never says a quoted line isn't there (32) and
+  gets the spreadsheet totals wrong (28). (The x3 run was reaped once for low RAM; Nanbeige's 10-32 re-run alone.)
+- **Decision (user, 2026-12-11): Spark stays main** (and fast). **Nanbeige deleted** (model folder to the Recycle
+  Bin, its sampling entry removed; `LLAMA_EXTRA_ARGS_BY_MODEL`, built only for its q5_1 KV, removed again).
+  Open: Spark thinking-off weak spots (case 14 tools on a plain question, case 15 hidden instruction) matter when
+  the user turns thinking Off; both models still miss 22, 28 (Nanbeige), 30, 34.
+- **Earlier note (12-10):** thinking-off run of both was planned for 12-11 (done above). Full backend suite 1859 pass (2 live-server tests
+  deselected while the eval ran). Unverified on device: the app with b13145, fast = Spark, and Nanbeige.

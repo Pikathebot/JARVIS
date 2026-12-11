@@ -850,3 +850,77 @@ the context meter in the toolbar. Spec: the Design System artifact's ArtifactPan
 - **Launch crash** found on the way: `InitPresence` hooked `_appWindow.Changed` before `_appWindow` was set (the
   4.34 orb commit); moved after it.
 - Device-verified by the user 2026-11-08 ("everything works good"), except the pin, built after.
+
+## Bounded tool work and action claims (2026-11-25, PLAN 4.42)
+
+- Native tools use eight dedicated workers. A timed-out call occupies its slot until the thread exits, and a full pool refuses new calls immediately. Chat permission checks run off the event loop, and folder counts on approval cards are capped.
+- Freeform file reads skip recursive filename fallback. Workspace fallback stops after three seconds or 20,000 entries. Plain-text reads and line ranges cap retained text at 2 Mi characters. Web fetches cap decoded response bodies at 10 MiB, and attachment uploads copy in chunks under the configured size limit.
+- The local chat loop checks completion claims before publishing reply text on recognized action requests and after tool use. It can ask the model to correct an unsupported claim once. Launch dispatch alone does not verify that a window came to the front.
+- When the tool loop runs out of rounds, only the grounded correction reaches chat history and the client on a buffered turn. Corrected replies keep the replacement flag used by the desktop and phone clients.
+- The governor's main-slot fallback now borrows context from the main slot up to 16K when the fast slot's usual context is smaller. This lets MiniCPM serve the main slot's tool prompt when Spark cannot fit in available VRAM.
+
+## Thinking effort dropdown (2026-11-26, PLAN 4.41)
+
+- The composer button shows the active effort and opens a menu above it. The menu lists Off, Low and High for direct selection and marks the active choice. Each chat starts at High and keeps its choice while Jarvis runs.
+- Updated the Thinking and AppLayout usage notes in the Design System artifact and verified both after reload.
+- WinUI built with zero warnings. All 42 Core tests and six backend thinking-level tests passed. The refreshed package opened in Windows, and its composer showed High and then Low. The user verified that selecting Low persists when returning from a new chat that started at High. Menu placement, the checkmark and keyboard selection were not separately verified.
+
+## Local server ports (2026-11-26, PLAN 4.43)
+
+- Moved the FastAPI desktop backend to 18000, llama-server to 18001, the captioner to 18002, embeddings to 18003, Laya to 18004, the mobile listener to 18005, and Bark to 18006. Unreal Editor owns the previous desktop port, 8000.
+- Updated the WinUI launcher and client, backend settings, and developer scripts. The existing Tailscale HTTPS route forwards to 18005. The separate HTTPS route on 8443 kept its existing target.
+- Verified the desktop and model listeners, HTTP 200 from each on-demand sidecar, and HTTP 200 from the mobile page through Tailscale. The user then confirmed that paired chat worked on their mobile device.
+
+## Reliability, project files, study tools, and voice (2026-11-28)
+
+- Grep stops after 250 ms in one match or ten seconds across the scan. It labels any matches returned before the limit as partial. Project and artifact route dependencies return SQLite connections to the pool after each request, including error responses.
+- Startup's migration check and backup snapshots use encoded SQLite file URIs. Both work with database paths that contain spaces and `#`.
+- Jarvis masks recognized credentials in chat input, model context, tool results, saved chat and memory, and the training log. The patterns cover provider keys, authorization headers, JWTs, labeled secrets, URL credentials, six-digit verification codes, and card numbers that pass a checksum. An end-to-end regression test checks that synthetic credentials stay out of the model prompt, saved history, and training log. Source files and existing records are left as stored.
+- The project API supplies the workspace's folder classification. The Project page shows Add files for Jarvis-kept workspaces and sends picked folders to Explorer. A fresh view of the Design System artifact showed the updated ProjectPage usage note. The solution built and 42 Core tests passed. The user confirmed the folder controls work on device.
+- Spark converted a fixture spreadsheet into a Word summary. The first slide-deck run produced one slide because Spark used the wrong delimiter. After adding a per-turn format example, a second run produced the requested three slides and speaker notes.
+- Across the full student pass and the rerun of three cases, Spark passed all ten student checks. Live lookups used public contest, LeetCode and arXiv sources. Scheduling, reminders and class repeats used temporary local data. The claim checker now treats instructions like “Say the ID and I'll schedule it” as conditional offers, so a valid contest list survives. The practice skill asks for one small nudge without an algorithm walkthrough, and the evaluator recognizes a refusal to help while the contest is live.
+- Voice Mode gives MiniCPM at least 16K context while its tools are available. The previous 8K context rejected an 8,523-token request. The isolated rerun generated a cold Kokoro MP3 in 6.4 s, started Voice Mode with Kokoro warm-up, recognized the wake word and question with CPU Whisper, routed to MiniCPM at 16K, and rendered the reply with Kokoro. The user confirmed Voice Mode worked on device, reported loud playback, and verified that 50% playback volume sounded right on the desktop.
+- CPU Whisper is now the speech-to-text default. Desktop and remote voice uploads share an 8 MiB limit, and audio diagnostics scrub recognized credentials before logging.
+- The initial backend sweep had 1,809 passing tests and seven failures. Five backup and migration cases passed after the URI fix. The local Git and search cases passed outside the sandbox with the Windows shell and DNS available.
+- The full follow-up run passed all 1,822 backend tests and all 42 WinUI Core tests on the current working tree. The device-verified Project page and Voice Mode fixes landed in `901a64f` and `5756981`.
+
+## Standalone definition streaming (2026-12-01)
+
+- The local reply loop exempts short standalone definitions from initial buffering when tools are offered. Model routing still uses the broad keyword check. Explicit actions, live-data requests, mixed questions, and replies after tool use keep their buffering and completion checks.
+- In the initial isolated Freeform run with stock Spark, “What is a GPU?” streamed 67 visible chunks in a tool-free Thinking High run. The first visible chunk arrived at 11.75 s and the turn finished at 13.6 s. Both Thinking Off runs picked a tool and buffered the final answer.
+- A live VRAM request and a write to a new note both returned visible confirmation after the successful tool result. The saved note was verified on disk. The focused routing, tool-turn, and loop-guard suite passed all 124 tests. Desktop presentation is unverified on device.
+- The initial full backend suite passed 1,836 tests. Two Git and web tests passed on rerun with Windows Git and DNS available. The recall test failed on the first of the month because its fixture expected yesterday to fall outside last month.
+- The follow-up adds a turn-level instruction to answer standalone definitions from general knowledge. If the model still attempts a call, the reply loop skips execution and asks for the answer again while retaining the cached tool schemas. Turns with attachments, retrieved passages, or a voice route keep their usual behavior.
+- Stock Spark streamed “What is a GPU?” without tools in three live Freeform trials. A live VRAM request still ran the system-status tool, and its visible reply followed the result. The recall fixture now uses fixed dates for an ordinary day and a month boundary. The focused backend suite passed all 162 tests.
+
+## Freeform title scheduling (2026-12-01)
+
+- Compared an immediate Freeform follow-up on warm stock Spark with and without background title generation, four trials each and Thinking Off. The median first model token took 0.76 s with titles and 0.55 s without them. The median first visible answer took 1.35 s and 0.93 s respectively. All eight follow-ups reused 7,341 cached tokens. The measured title overhead accounts for part of the latency seen on device.
+- Title requests now wait for five seconds of quiet. A foreground chat request cancels an in-flight title request and the title can retry after chat goes idle. A newer reply in the same episode replaces the pending title context. If the model is unavailable when the idle window opens, naming waits for another eligible turn.
+- On the updated isolated backend, an immediate follow-up showed its first text at 0.99 s and saved its title afterward. A follow-up sent during active naming canceled the title request within 68 ms of sending, showed its first text at 1.08 s, and the retried title was saved after the follow-up.
+- All 87 focused thread, thread-keeper, remote, reply-loop, and thinking-level tests passed. Desktop presentation is unverified on device.
+
+## Cold first reply and daily agenda latency (2026-12-01)
+
+- The packaged desktop starts the main model through the governor-aware warm-up path. It primes the Freeform prompt with the normal system message and tool schemas after MCP connects, using a one-token request that creates no chat. It skips priming when a chat is already in progress. `LLAMA_WARM_ON_STARTUP=false` restores on-demand startup.
+- In one isolated Spark comparison, “What is a GPU?” was sent 11 seconds after backend readiness with Thinking Off. Time to visible text fell from 16.71 s to 3.70 s and the first model token from 5.35 s to 0.47 s. Prompt cache reuse rose from 0 to 7,336 tokens. Loading the model and filling the cache moved earlier, into the period before the user sends a message.
+- The original “what we have for today” turn spent 41.6 s after a successful 9 ms calendar call. A simple daily agenda now gets at most 128 reasoning tokens in the next local request after a successful read of today's calendar. The first model round, failed tool calls, and mixed requests keep their normal reasoning budget.
+- With stock Spark at Thinking High and a synthetic Tuesday timetable, three capped trials kept the empty appointments calendar separate from the two classes and finished 6.75–8.09 s after the lookup. The final wording also scoped completeness to the two available sources and finished 7.09 s after the lookup in a separate trial. All 131 focused backend tests passed. The original user turn was not replayed. Desktop behavior is unverified on device.
+
+## Startup panel reveal and model warm-up (2026-12-01)
+
+- The user reported that the buttons and chat appeared in slow motion on the first panel reveal. In that launch, the reveal began at 13:53:12.104, Spark began loading at 13:53:12.793, and the prefill finished at 13:53:24.749.
+- The packaged desktop requests the existing background warm-up after the opening animations settle or their fallback puts the panels in place. The backend still primes the shared Freeform prompt and honors the same governor, voice, and game checks. The user's first keystroke, mic tap, and manual model load can still request warming.
+- Moving model warm-up left a 4.4 s reveal in the first two restarts. The instrumented launch showed a 1,675 ms gap between UI frames and reached the fallback after 4.03 s. The user narrowed the stutter to the central transcript.
+- The Freeform repeater realizes every loaded item to preserve scroll anchoring. The initial fetch now reads 24 stored rows instead of 80 and maps them before posting the collection update on the UI thread. Older pages load when the user scrolls back or selects an earlier topic.
+- The final Windows launch published 24 stored rows as 27 transcript items. The longest frame gap fell from 1,675 ms to 646 ms in the sampled launches. The reveal settled in 2.79 s through normal animation completion, and model warm-up began 14 ms later.
+- The final WinUI solution built without warnings. All 69 focused backend checks for the warm-up and 53 for thread loading and remote changes passed in their respective runs. Visual smoothness and scroll-back feel are unverified on device.
+- The user still saw stutter. A follow-up restart measured 647 ms to lay out the first transcript page. The window now completes that layout and scrolls to the newest message while the startup card is still in place. The startup springs advance through missed time in bounded steps, keeping a dropped frame from slowing the rest of the reveal.
+- On the final packaged restart, the transcript layout took 772 ms before motion. The panels settled in 1.49 s from the start of motion, compared with 1.98 s on the previous baseline. The longest gap during motion was 115 ms. Spark spawned after settlement. The build passed with eight Windows capture API compatibility warnings in the existing capture code. Visual smoothness is unverified on device.
+- With the user's approval, the center glass now appears at its final size and material, and its XAML fades in over 180 ms. The sidebar and toolbar retain their existing springs. One packaged run recorded 50 rendering callbacks over 1.42 s of motion, compared with 27 over 1.50 s on the previous run. The longest gap was 99 ms versus 111 ms. The WinUI build passed without warnings. The user confirmed the stationary reveal feels better on device. The local design notes are updated in `PLAN.md`. Claude requires sign-in to access and update the published artifact.
+
+## Single-class calendar edits (2026-12-04)
+
+- A holiday or room-schedule change can affect one class in a Jarvis weekly series. `calendar` accepts the original date in `occurrence` for `move` and `delete`. The approval names the class and that date. A rescheduled class retains its duration and displays its original date in the agenda.
+- The agenda and reminder scheduler use the edited schedule. Google sync sends the excluded and replacement dates with the series, so the scheduled class and its replacement stay associated with the same series.
+- Backend tests cover the tool, approvals, agenda, reminders, and a simulated Google API. The desktop chat flow and sync against a real Google Calendar are unverified on device.

@@ -17,7 +17,7 @@ Examples (from the repo root, venv python)::
     python scripts/bench_tool_chain.py <model> --json results.json --ctx 8192
 
 Standalone like ``bench_kv_cache.py`` (httpx + pynvml from the venv, plus the backend package for
-the tool schemas) and on port 8012, so it never collides with the live server on 8001.
+the tool schemas) and on port 8012, so it never collides with the live server on 18001.
 """
 
 from __future__ import annotations

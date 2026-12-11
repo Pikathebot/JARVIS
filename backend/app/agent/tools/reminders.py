@@ -48,7 +48,7 @@ def parse_when(when: str, now: Optional[datetime] = None) -> Optional[datetime]:
             pass
     m = _CLOCK_RE.match(text)
     if not m:
-        return None
+        return _on_a_day(text, now)
     day, hour, minute, ampm = m.group(1), int(m.group(2)), int(m.group(3) or 0), m.group(4)
     if ampm:
         if not 1 <= hour <= 12:
@@ -62,6 +62,19 @@ def parse_when(when: str, now: Optional[datetime] = None) -> Optional[datetime]:
     elif day is None and at <= now:
         at += timedelta(days=1)
     return at
+
+
+def _on_a_day(text: str, now: datetime) -> Optional[datetime]:
+    """"sunday", "next sunday 5pm", "2026-12-18", "dec 19" through the calendar's reader; a day
+    without a time means 9am. Only for text naming a day, as the calendar calls back here for the time."""
+    from app.agent.tools import calendar_events as ce
+
+    if not ce._names_day(text, now):
+        return None
+    at, all_day, error = ce.parse_when(text, now)
+    if error or at is None:
+        return None
+    return at.replace(hour=9) if all_day else at
 
 
 def remind_me(text: str, when: str, repeat: str = "once") -> str:
@@ -82,7 +95,7 @@ def remind_me(text: str, when: str, repeat: str = "once") -> str:
     at = parse_when(when)
     if at is None:
         return (f"Error: Couldn't read the time '{when}'. Use e.g. 'in 20 minutes', '17:30', '5pm', "
-                "'tomorrow 9am' or '2026-10-02 08:00'.")
+                "'tomorrow 9am', 'sunday 10am' or '2026-10-02 08:00'.")
     if rep == "once" and at <= _now():
         return f"Error: {at:%H:%M on %a %d %b} has already passed."
 

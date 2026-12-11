@@ -41,6 +41,18 @@ function Write-Step {
     "[{0:yyyy-MM-dd HH:mm:ss}] $Message" -f (Get-Date) | Add-Content -Path $logPath
 }
 
+function Invoke-LoggedDotnet {
+    # Windows PowerShell 5.1 wraps redirected stderr in ErrorRecord objects.
+    # Let dotnet finish, then use its exit code to decide whether it failed.
+    $ErrorActionPreference = 'Continue'
+    & dotnet @args 2>&1 | ForEach-Object {
+        $line = $_.ToString()
+        Write-Host $line
+        Add-Content -LiteralPath $logPath -Value $line -ErrorAction Stop
+    }
+    return $LASTEXITCODE
+}
+
 function Fail {
     param([string]$Message)
     Write-Host ''
@@ -74,13 +86,21 @@ $manifest = Join-Path $appDir 'AppxManifest.xml'
 $layoutDll = Join-Path $appDir 'Jarvis.App.dll'
 $reason = $null
 if ($Build) { $reason = 'Rebuilding' }
-elseif (-not (Test-Path $manifest)) { $reason = 'Not built yet -- building' }
-elseif (Test-Path $layoutDll) {
+elseif (-not (Test-Path $manifest) -or -not (Test-Path $layoutDll)) { $reason = 'Not built yet -- building' }
+else {
     $layoutTime = (Get-Item $layoutDll).LastWriteTimeUtc
     $srcDir = Join-Path $repoRoot 'desktop-winui'
-    $newer = Get-ChildItem $srcDir -Recurse -File -Include *.cs,*.xaml,*.csproj,*.slnx,*.hlsl,*.appxmanifest,*.txt,*.dll |
-        Where-Object { $_.FullName -notlike '*\obj\*' -and $_.FullName -notlike '*\AppX\*' -and $_.LastWriteTimeUtc -gt $layoutTime } |
+    $inputs = 'Jarvis.App','Jarvis.Core','Jarvis.Glass','Jarvis.slnx' | ForEach-Object { Join-Path $srcDir $_ }
+    $newer = Get-ChildItem $inputs -Recurse -File -Include *.cs,*.xaml,*.csproj,*.slnx,*.hlsl,*.appxmanifest,*.txt,*.dll |
+        Where-Object { $_.FullName -notmatch '\\(obj|bin)\\' -and $_.LastWriteTimeUtc -gt $layoutTime } |
         Select-Object -First 1
+    if (-not $newer) {
+        $outputDir = Split-Path -Parent $appDir
+        $newer = Get-ChildItem $outputDir -File -Filter 'Jarvis.*.dll' | Where-Object {
+            $packaged = Get-Item -LiteralPath (Join-Path $appDir $_.Name) -ErrorAction SilentlyContinue
+            -not $packaged -or $_.LastWriteTimeUtc -gt $packaged.LastWriteTimeUtc
+        } | Select-Object -First 1
+    }
     if ($newer) { $reason = "Newer than the last layout ($($newer.Name)) -- rebuilding" }
 }
 
@@ -92,8 +112,7 @@ if ($reason) {
     }
 
     $solution = Join-Path $repoRoot 'desktop-winui\Jarvis.slnx'
-    & dotnet build $solution -c $Configuration --nologo -v quiet 2>&1 | Tee-Object -FilePath $logPath -Append | Out-Host
-    if ($LASTEXITCODE -ne 0) {
+    if ((Invoke-LoggedDotnet build $solution -c $Configuration --nologo -v quiet) -ne 0) {
         Fail "The build failed. The compiler output is in $logPath."
     }
 
@@ -101,8 +120,7 @@ if ($reason) {
     # so a launch would run the previous build. The winapp CLI behind `dotnet run` is what
     # lays out and registers the package; invoking its target without launching does the same.
     $appProject = Join-Path $repoRoot 'desktop-winui\Jarvis.App\Jarvis.App.csproj'
-    & dotnet msbuild $appProject -t:RunPackagedApp -p:Configuration=$Configuration -p:WinAppRunNoLaunch=true -nologo -v quiet 2>&1 | Tee-Object -FilePath $logPath -Append | Out-Host
-    if ($LASTEXITCODE -ne 0) {
+    if ((Invoke-LoggedDotnet msbuild $appProject -t:RunPackagedApp -p:Configuration=$Configuration -p:WinAppRunNoLaunch=true -nologo -v quiet) -ne 0) {
         Fail "The build succeeded but the app package could not be laid out. The output is in $logPath."
     }
     if (-not (Test-Path $manifest)) {

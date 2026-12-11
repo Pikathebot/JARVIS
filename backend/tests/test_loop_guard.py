@@ -26,6 +26,97 @@ async def _run(provider, tmp_path, max_iterations=5):
         workspace_path=tmp_path, max_iterations=max_iterations)]
 
 
+@pytest.mark.asyncio
+async def test_standalone_definition_streams_even_when_a_topic_keyword_routes_to_tools(tmp_path):
+    chunks = ["A GPU", " is a processor."]
+    reply = [{"event": "text_delta", "content": chunk} for chunk in chunks]
+    reply += _text_turn("".join(chunks))[1:]
+    provider = ScriptedProvider([reply])
+    question = "What is a GPU?"
+    assert orch_mod.looks_like_action(question)
+    events = [event async for event in _orch()._run_provider_stream_loop(
+        provider=provider, session_id="gpu-definition", model="main", system_prompt="sys",
+        tools=[registry.get_system_status], workspace_path=tmp_path,
+        conversation_messages=[{"role": "user", "content": question}])]
+    assert [event["data"]["delta"] for event in events if event["event"] == "token"] == chunks
+    assert events[-1]["data"]["response"] == "".join(chunks)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("question", "tool", "args", "answer"), [
+    ("What is GPU usage?", "get_system_status", {}, "GPU usage is 25%."),
+    ("What is a GPU? How much VRAM is in use?", "get_system_status", {}, "VRAM use is 2 GB."),
+    ("Save this note in note.md.", "write_file",
+     {"file_path": "note.md", "content": "A note."}, "I saved note.md."),
+])
+async def test_tool_reply_waits_for_the_tool_result(tmp_path, monkeypatch, question, tool, args, answer):
+    monkeypatch.setitem(registry.TOOL_FUNCTIONS, tool, lambda **_: "Success")
+    call = _call("c1", tool, args)
+    if tool == "write_file":
+        call.insert(0, {"event": "text_delta", "content": answer})
+        call[-1]["raw"]["content"] = answer
+    provider = ScriptedProvider([call, _text_turn(answer)])
+    events = [event async for event in _orch()._run_provider_stream_loop(
+        provider=provider, session_id="tool-reply", model="main", system_prompt="sys",
+        tools=[getattr(registry, tool)], workspace_path=tmp_path,
+        conversation_messages=[{"role": "user", "content": question}])]
+    relevant = [event["event"] for event in events if event["event"] in {"token", "tool_end"}]
+    assert relevant == ["tool_end", "token"]
+    assert events[-1]["data"]["response"] == answer
+
+
+@pytest.mark.asyncio
+async def test_definition_skips_model_tool_calls_and_keeps_the_cached_tool_list(tmp_path, monkeypatch):
+    from app.agent import training_log
+    from app.memory.store import MemoryStore
+
+    monkeypatch.setattr(training_log, "LOG_PATH", tmp_path / "training.jsonl")
+    executed = []
+
+    def system_status(**kwargs):
+        executed.append(kwargs)
+        return "VRAM use is 2 GB."
+
+    monkeypatch.setitem(registry.TOOL_FUNCTIONS, "get_system_status", system_status)
+    definition_call = _call("definition", "get_system_status", {})
+    definition_call.insert(0, {"event": "tool_draft", "tool": "get_system_status", "args_delta": "{}"})
+    provider = ScriptedProvider([
+        definition_call, _text_turn("A GPU is a processor."),
+        _call("status", "get_system_status", {}), _text_turn("VRAM use is 2 GB."),
+    ])
+    orch = orch_mod.AgentOrchestrator(provider=provider, memory_store=MemoryStore(db_path=str(tmp_path / "chat.db")))
+
+    definition = [event async for event in orch.run_stream(
+        "What is a GPU?", session_id="definition-guard", requested_model="main", chat_mode=ChatMode.FREEFORM)]
+    assert not executed
+    assert not {"tool_draft", "tool_start", "tool_end"} & {event["event"] for event in definition}
+    assert definition[-1]["data"]["response"] == "A GPU is a processor."
+    initial = provider.calls[0]["messages"]
+    assert "Answer this standalone definition from general knowledge" in initial[-1]["content"]
+
+    status = [event async for event in orch.run_stream(
+        "How much VRAM is in use?", session_id="status-guard", requested_model="main", chat_mode=ChatMode.FREEFORM)]
+    assert len(executed) == 1
+    assert status[-1]["data"]["tools_used"][0]["status"] == "success"
+    assert provider.calls[2]["tools"] == provider.calls[0]["tools"]
+    assert provider.calls[2]["messages"][0] == initial[0]
+
+
+@pytest.mark.parametrize(("message", "args", "status", "expected"), [
+    ("what we have for today", {"action": "agenda", "when": "today"}, "success", True),
+    ("What's on my calendar today?", {}, "success", True),
+    ("what we have for today", {"action": "agenda", "when": "today"}, "error", False),
+    ("what we have for today", {"title": "Meeting", "when": "today"}, "success", False),
+    ("what we have for today", {"action": "agenda", "when": "this week"}, "success", False),
+    ("what we have for today and which meeting should I move?", {"action": "agenda"}, "success", False),
+])
+def test_short_reasoning_budget_is_limited_to_successful_daily_agendas(message, args, status, expected):
+    result = {"tool": "calendar", "args": args, "status": status}
+    assert not orch_mod._has_daily_agenda_result(message, [])
+    assert not orch_mod._has_daily_agenda_result(message, [result, result])
+    assert orch_mod._has_daily_agenda_result(message, [result]) is expected
+
+
 @pytest.fixture(autouse=True)
 def _fake_search(monkeypatch):
     monkeypatch.setitem(registry.TOOL_FUNCTIONS, "web_search", lambda query, **_: f"results for {query}")
@@ -132,8 +223,8 @@ async def test_an_unbacked_file_claim_after_the_rounds_run_out_is_corrected(tmp_
     events = await _run(p, tmp_path, max_iterations=1)
     done = events[-1]["data"]
     assert p.calls[-1].get("chat") and "Nothing in this turn changed the file" in p.calls[-1]["messages"][-1]["content"]
-    assert done["response"] == f"{claim}\n\nI haven't written that file."
-    assert "".join(e["data"].get("delta", "") for e in events if e["event"] == "token").endswith("I haven't written that file.")
+    assert done["response"] == "I haven't written that file."
+    assert "".join(e["data"].get("delta", "") for e in events if e["event"] == "token") == done["response"]
     assert "claim-checked" in done["metrics"]["nets"]
 
 
@@ -163,4 +254,153 @@ def test_a_skill_can_ask_for_more_rounds():
     from app.skills.loader import SkillsLoader
 
     [skill] = SkillsLoader().match_skills("Do the book review of lonely.pdf")
-    assert skill.name == "long_review" and skill.rounds == 9
+    assert skill.name == "long_review" and skill.rounds == 17
+
+
+@pytest.mark.asyncio
+async def test_review_coverage_survives_append_approval(tmp_path):
+    from app.agent import paused_turns
+
+    (tmp_path / "book.txt").write_text("First line\nSecond line\n", encoding="utf-8")
+    provider = ScriptedProvider([
+        _call("r1", "read_file", {"file_path": "book.txt", "start_line": 1, "end_line": 1}),
+        _call("w1", "write_file", {"file_path": "report.md", "content": "First\n<!-- reviewed lines 1-1 -->"}),
+        _call("r2", "read_file", {"file_path": "book.txt", "start_line": 2, "end_line": 2}),
+        _call("w2", "write_file", {"file_path": "report.md", "overwrite": True,
+                                   "content": "First\n<!-- reviewed lines 1-1 -->\nSecond\n<!-- reviewed lines 2-2 -->"}),
+        _text_turn("Here is the report."),
+    ])
+    orch = _orch()
+    options = dict(provider=provider, session_id="review-append", model="main", system_prompt="sys",
+                   tools=[registry.read_file, registry.write_file], workspace_path=tmp_path,
+                   active_skills=["long_review"],
+                   conversation_messages=[{"role": "user", "content": "Proofread book.txt into report.md"}])
+    events = [event async for event in orch._run_provider_stream_loop(**options)]
+    assert events[-1]["event"] == "confirmation_required"
+    assert (tmp_path / "report.md").read_text(encoding="utf-8") == "First\n<!-- reviewed lines 1-1 -->"
+    [card] = events[-1]["data"]["pending_confirmations"]
+    assert card["args"]["append"] is True and card["args"]["overwrite"] is False
+    assert card["args"]["content"] == "Second\n<!-- reviewed lines 2-2 -->"
+    ids = [card["action_id"]]
+    parked = paused_turns.take(options["session_id"], ids)
+    assert parked is not None
+    options["conversation_messages"] = parked.messages
+    resumed = [event async for event in orch._run_provider_stream_loop(
+        **options, approved_action_ids=ids, resume=parked)]
+    assert "source lines 1–2" in resumed[-1]["data"]["response"]
+    assert (tmp_path / "report.md").read_text(encoding="utf-8") == (
+        "First\n<!-- reviewed lines 1-1 -->\nSecond\n<!-- reviewed lines 2-2 -->"
+    )
+
+
+@pytest.mark.asyncio
+async def test_review_reports_partial_coverage_when_spark_stops_early(tmp_path):
+    (tmp_path / "book.txt").write_text("First line\n" * 81, encoding="utf-8")
+    provider = ScriptedProvider([
+        _call("r1", "read_file", {"file_path": "book.txt"}),
+        _call("w1", "write_file", {"file_path": "report.md", "content": "First\n<!-- reviewed lines 1-80 -->"}),
+        _text_turn("I reviewed the entire book."),
+        _text_turn("I reviewed the entire book."),
+    ])
+    events = [event async for event in _orch()._run_provider_stream_loop(
+        provider=provider, session_id="review-partial", model="main", system_prompt="sys",
+        tools=[registry.read_file, registry.write_file], workspace_path=tmp_path,
+        active_skills=["long_review"],
+        conversation_messages=[{"role": "user", "content": "Proofread book.txt into report.md"}])]
+    response = events[-1]["data"]["response"]
+    assert "Review incomplete" in response and "Unverified source lines: 81" in response
+    assert "entire book" not in response
+    assert "Read the next source batch from line 81" in provider.calls[-1]["messages"][-1]["content"]
+    read = next(e for e in events if e["event"] == "tool_start")
+    assert read["data"]["args"]["end_line"] == 80
+    [source] = [message["content"] for message in provider.calls[1]["messages"] if message.get("role") == "tool"]
+    assert "1 | First line\n" in source and "80 | First line\n" in source
+
+
+def test_review_can_save_contiguous_reads_but_cannot_count_a_truncated_batch(tmp_path):
+    from app.agent.review_progress import ReviewProgress
+
+    review = ReviewProgress(str(tmp_path))
+    messages = []
+    for call_id, first, last, cut in [("r1", 1, 80, False), ("r2", 81, 85, False), ("r3", 86, 100, True)]:
+        result = f"[Lines {first}-{last} of 100 in 'book.pdf']\nText"
+        review.record("read_file", {"file_path": "book.pdf", "start_line": first}, result, True, cut, call_id)
+        messages.append({"role": "tool", "tool_call_id": call_id, "content": result})
+    review.check_context(messages)
+    review.record("write_file", {"file_path": "report.md",
+                                 "content": "<!-- reviewed lines 1-80 -->\n<!-- reviewed lines 81-85 -->"},
+                  "Saved", True, False, "w1")
+    assert review.saved_through == 85
+    review.record("write_file", {"file_path": "report.md", "append": True, "content": "<!-- reviewed lines 86-100 -->"},
+                  "Saved", True, False, "w2")
+    assert review.saved_through == 85 and "Unverified source lines: 86–100" in review.status()
+
+
+@pytest.mark.asyncio
+async def test_review_rejects_a_gapped_overwrite_before_asking_for_approval(tmp_path):
+    (tmp_path / "book.txt").write_text("First line\nSecond line\n", encoding="utf-8")
+    prior = tmp_path / "report.md"
+    prior.write_text("Prior report", encoding="utf-8")
+    provider = ScriptedProvider([
+        _call("r1", "read_file", {"file_path": "book.txt"}),
+        _call("w1", "write_file", {"file_path": "report.md", "overwrite": True,
+                                  "content": "Second\n<!-- reviewed lines 2-2 -->"}),
+        _call("w2", "write_file", {"file_path": "second.md", "overwrite": False,
+                                  "content": "Both\n<!-- reviewed lines 1-2 -->"}),
+        _text_turn("The report is ready."),
+    ])
+    events = [event async for event in _orch()._run_provider_stream_loop(
+        provider=provider, session_id="review-gap", model="main", system_prompt="sys",
+        tools=[registry.read_file, registry.write_file], workspace_path=tmp_path,
+        active_skills=["long_review"],
+        conversation_messages=[{"role": "user", "content": "Proofread book.txt again and save the findings."}])]
+    assert not any(event["event"] == "confirmation_required" for event in events)
+    assert prior.read_text(encoding="utf-8") == "Prior report"
+    assert "source lines 1–2 in `second.md`" in events[-1]["data"]["response"]
+    assert any("Save only contiguous source lines" in item["result"] for item in events[-1]["data"]["tools_used"])
+
+
+@pytest.mark.parametrize(("prompt", "expected"), [
+    ("Read book.pdf and then save it somewhere in your memory first", True),
+    ("Can you remember this report?", True),
+    ("How can I save this PDF to memory?", False),
+    ("Did you save this PDF to memory?", False),
+    ("Read this PDF, but don't save it to memory.", False),
+    ("Save my preferred work hours in memory.", False),
+])
+def test_explicit_document_memory_requests(prompt, expected):
+    assert orch_mod.document_memory_request(prompt) is expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("saved", [True, False])
+async def test_document_memory_completion_uses_the_tool_receipt(tmp_path, monkeypatch, saved):
+    result = "Remembered [12ab34cd] about the user." if saved else "Error: could not save"
+    monkeypatch.setitem(registry.TOOL_FUNCTIONS, "remember", lambda **_: result)
+    claim = _text_turn("I saved it to memory (ID 00000000).")
+    first = _call("m1", "remember", {"content": "Notes on the sample report"}) if saved else claim
+    provider = ScriptedProvider([first, claim])
+    events = [ev async for ev in _orch()._run_provider_stream_loop(
+        provider=provider, session_id=f"memory-receipt-{saved}", model="main", system_prompt="sys",
+        tools=[registry.remember], conversation_messages=[{"role": "user", "content": "Save this report in memory."}],
+        chat_mode=ChatMode.WORKSPACE, workspace_path=tmp_path)]
+    done = events[-1]["data"]["response"]
+    assert "00000000" not in done
+    expected = "12ab34cd" if saved else "couldn’t verify"
+    assert expected in done
+
+
+@pytest.mark.asyncio
+async def test_narrow_review_does_not_run_tools_it_did_not_offer(tmp_path, monkeypatch):
+    monkeypatch.setattr(orch_mod.settings, "narrow_review_tools", True)
+    provider = ScriptedProvider([
+        _call("c1", "web_search", {"query": "test"}),
+        _text_turn("I can review the local PDF."),
+    ])
+    events = [ev async for ev in _orch()._run_provider_stream_loop(
+        provider=provider, session_id="review-unoffered", model="main", system_prompt="sys",
+        tools=[registry.read_file, registry.write_file, registry.find_files], workspace_path=tmp_path,
+        active_skills=["long_review"],
+        conversation_messages=[{"role": "user", "content": "Proofread book.pdf into report.md."}])]
+    [tool] = events[-1]["data"]["tools_used"]
+    assert tool["status"] == "error" and "Tool unavailable for this review" in tool["result"]

@@ -2,6 +2,7 @@ import ipaddress
 import logging
 import re
 import socket
+import time
 from typing import Optional
 from urllib.parse import urljoin, urlparse
 import httpx
@@ -21,6 +22,8 @@ UNWANTED_TAGS = [
 
 
 MAX_REDIRECTS = 5
+MAX_RESPONSE_BYTES = 10 * 1024 * 1024
+DOWNLOAD_SECONDS = 40
 MAX_LINKS = 30
 # Under this much text but many <script> tags: the page is rendered by JavaScript.
 JS_ONLY_TEXT_CHARS = 200
@@ -138,14 +141,18 @@ def fetch_url(url: str, max_chars: int = 8000, offset: int = 0) -> str:
     # The permission gate only saw the first address. A local one (localhost, 192.168.x) was
     # asked about there and approved; any other hop -- including where a public name resolves,
     # and every redirect -- must not lead into this machine or the local network (Jarvis's own
-    # backend listens on localhost:8000).
+    # backend listens on localhost:18000).
     from app.agent.permissions import RiskTier, evaluate_url_risk
     local_approved = evaluate_url_risk(clean_url) != RiskTier.LOW_RISK
 
     try:
         with httpx.Client(follow_redirects=False, timeout=15.0, headers=headers) as client:
             current = clean_url
+            deadline = time.monotonic() + DOWNLOAD_SECONDS
+            too_slow = f"Error: Downloading '{clean_url}' took too long."
             for _ in range(MAX_REDIRECTS + 1):
+                if time.monotonic() >= deadline:
+                    return too_slow
                 host = urlparse(current).hostname or ""
                 if not local_approved and _resolves_to_local_network(host):
                     logger.warning("fetch_url refused a local-network hop: %s (from %s)", current, clean_url)
@@ -153,36 +160,46 @@ def fetch_url(url: str, max_chars: int = 8000, offset: int = 0) -> str:
                         f"Error: '{current}' leads to this computer or the local network, which "
                         f"'{clean_url}' was not approved for; not followed."
                     )
-                response = client.get(current)
-                if response.is_redirect and response.headers.get("location"):
-                    current = urljoin(current, response.headers["location"])
-                    if urlparse(current).scheme not in ("http", "https"):
-                        return f"Error: '{clean_url}' redirects to a non-web address; not followed."
-                    continue
+                with client.stream("GET", current) as response:
+                    if response.is_redirect and response.headers.get("location"):
+                        current = urljoin(current, response.headers["location"])
+                        if urlparse(current).scheme not in ("http", "https"):
+                            return f"Error: '{clean_url}' redirects to a non-web address; not followed."
+                        continue
+                    response.raise_for_status()
+                    if _redirected_to_login(clean_url, current):
+                        return _SIGN_IN_WALL.format(url=clean_url)
+                    size = response.headers.get("content-length", "")
+                    too_large = f"Error: '{current}' exceeds the {MAX_RESPONSE_BYTES:,}-byte download limit."
+                    if size.isascii() and size.isdecimal() and int(size) > MAX_RESPONSE_BYTES:
+                        return too_large
+                    body = bytearray()
+                    for chunk in response.iter_bytes():
+                        if time.monotonic() >= deadline:
+                            return too_slow
+                        if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
+                            return too_large
+                        body.extend(chunk)
                 break
             else:
                 return f"Error: '{clean_url}' redirected more than {MAX_REDIRECTS} times; stopped."
-            response.raise_for_status()
-            if _redirected_to_login(clean_url, current):
-                return _SIGN_IN_WALL.format(url=clean_url)
-
             content_type = response.headers.get("content-type", "").lower()
 
             links: list[str] = []
             if "application/pdf" in content_type or urlparse(current).path.lower().endswith(".pdf"):
-                text = _pdf_text(response.content)
+                text = _pdf_text(bytes(body))
                 if text is None:
-                    return (f"'{current}' is a PDF ({len(response.content) // 1024} KB). Its text can't be "
+                    return (f"'{current}' is a PDF ({len(body) // 1024} KB). Its text can't be "
                             "extracted here (no PDF reader, or the file is damaged or protected); tell the user rather than guessing.")
             # If plain text, json, or markdown
             elif "text/plain" in content_type or "application/json" in content_type or "text/markdown" in content_type:
-                text = response.text
+                text = body.decode(response.encoding or "utf-8", errors="replace")
             else:
                 # Parse HTML
                 from bs4 import BeautifulSoup
                 import html2text
 
-                soup = BeautifulSoup(response.text, "html.parser")
+                soup = BeautifulSoup(body.decode(response.encoding or "utf-8", errors="replace"), "html.parser")
                 scripts = len(soup.find_all("script"))
 
                 # Remove non-content tags

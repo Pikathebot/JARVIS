@@ -38,7 +38,7 @@ class ModelProvider(ABC):
         temperature: float = 0.7,
         profile: str = "general",
         timeout: Optional[float] = None,
-        thinking: Optional[bool] = None,
+        thinking: Optional[bool | str] = None,
         tool_choice: Optional[str] = None,
     ) -> dict[str, Any]:
         """
@@ -79,7 +79,7 @@ class ModelProvider(ABC):
         temperature: float = 0.7,
         profile: str = "general",
         timeout: Optional[float] = None,
-        thinking: Optional[bool] = None,
+        thinking: Optional[bool | str] = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """
         Stream chat tokens and tool calls. ``thinking`` as in ``chat``.

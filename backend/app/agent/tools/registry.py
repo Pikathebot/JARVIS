@@ -3,6 +3,7 @@ import logging
 from typing import Callable, Any, Literal, Optional
 from pydantic import BaseModel, Field
 
+from app.secret_scrubbing import scrub_data, scrub_text
 from app.agent.tools.read_file import read_file
 from app.agent.tools.list_directory import list_directory
 from app.agent.tools.sample_tools import execute_command, delete_file
@@ -196,6 +197,7 @@ class WriteFileArgs(BaseModel):
     file_path: str = Field(..., description="Target file path")
     content: str = Field(..., description="Content to write")
     overwrite: bool = Field(default=True, description="Overwrite if exists")
+    append: bool = Field(default=False, description="Append to existing .md/.txt")
     reason: str = Field(default="", description="Why, in a few words -- shown to the user on the approval card")
 
 
@@ -409,12 +411,13 @@ class TasksArgs(BaseModel):
 
 
 class CalendarArgs(BaseModel):
-    action: Literal["agenda", "find", "add", "move", "delete"] = Field(default="agenda", description="What to do")
-    title: str = Field(default="", description="The event (add), or a new name (move)")
-    when: str = Field(default="", description="'tomorrow 3pm', '2026-10-20 15:00'; a day alone = all day. Agenda: 'today', 'this week', 'this year'")
-    duration: str = Field(default="", description="'1h', '30m'; default 1h")
-    event: str = Field(default="", description="Its id, or some of its words (move, delete, find)")
+    action: Literal["agenda", "find", "add", "move", "delete"] = Field(default="agenda")
+    title: str = Field(default="", description="Event name (add, move)")
+    when: str = Field(default="", description="Date/time or 'this week'; day alone is all-day for add")
+    duration: str = Field(default="", description="'1h' or '30m'")
+    event: str = Field(default="", description="Event id or search words")
     repeat: str = Field(default="", description="'yearly', 'weekly mon wed until 2026-12-20' or empty")
+    occurrence: str = Field(default="", description="Original YYYY-MM-DD for one weekly class (move/delete)")
 
 
 class CodingArgs(BaseModel):
@@ -551,14 +554,14 @@ def execute_tool(
             if "context" in valid_params and "context" not in filtered_args:
                 filtered_args["context"] = context
 
-        logger.info("Executing tool '%s' with filtered args: %s", tool_name, filtered_args)
+        logger.info("Executing tool '%s' with filtered args: %s", tool_name, scrub_data(filtered_args))
         result = func(**filtered_args)
         return str(result)
     except TypeError as te:
-        logger.error("Argument error calling '%s': %s", tool_name, te)
+        logger.error("Argument error calling '%s': %s", tool_name, scrub_text(str(te)))
         return f"Error invalid arguments for '{tool_name}': {str(te)}"
     except Exception as e:
-        logger.error("Unhandled error in tool '%s': %s", tool_name, e)
+        logger.error("Unhandled error in tool '%s': %s", tool_name, scrub_text(str(e)))
         return f"Error executing tool '{tool_name}': {str(e)}"
 
 

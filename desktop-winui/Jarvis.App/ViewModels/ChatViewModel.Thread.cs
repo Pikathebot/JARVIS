@@ -16,6 +16,8 @@ namespace Jarvis_App.ViewModels;
 public partial class ChatViewModel
 {
     public const string ThreadId = JarvisApiClient.ThreadSessionId;
+    // The repeater realizes every loaded row to keep scroll anchoring stable.
+    private const int InitialThreadPageSize = 24;
     private const int ThreadPageSize = 80;
 
     public bool IsThread => ActiveSessionId == ThreadId && !IsEphemeral;
@@ -173,6 +175,8 @@ public partial class ChatViewModel
             IsEphemeral = false;
         }
         ClearTranscript();
+        _threadHasMore = false;
+        _threadOldestId = null;
         _liveTurns.Clear(); // their answers just left the transcript; the reload shows what is stored
         NewTopicPending = false;
         _pendingTopicMark = null;
@@ -180,8 +184,9 @@ public partial class ChatViewModel
         try
         {
             var episodes = _api.FetchThreadEpisodesAsync();
-            var page = await _api.FetchThreadMessagesAsync(limit: ThreadPageSize).ConfigureAwait(false);
+            var page = await _api.FetchThreadMessagesAsync(limit: InitialThreadPageSize).ConfigureAwait(false);
             var list = await episodes.ConfigureAwait(false);
+            var items = BuildThreadItems(page.Messages, list);
             Post(() =>
             {
                 if (ActiveSessionId != ThreadId) return;
@@ -190,7 +195,8 @@ public partial class ChatViewModel
                 _threadOldestId = OldestId(page);
                 _threadHead = page.Messages.Count > 0 && ReadNumber(page.Messages[^1], "id") is double newest ? (long)newest : 0;
                 _sawOwnTurn = false;
-                foreach (var item in BuildThreadItems(page.Messages)) Messages.Add(item);
+                foreach (var item in items) Messages.Add(item);
+                App.Log($"thread: initial page published {page.Messages.Count} stored rows as {items.Count} transcript items");
                 ReattachReply(ThreadId);
             });
         }
@@ -211,15 +217,16 @@ public partial class ChatViewModel
     public async Task<bool> LoadOlderThreadAsync()
     {
         if (!IsThread || !_threadHasMore || _loadingOlder || _threadOldestId is null) return false;
+        var beforeId = _threadOldestId.Value;
         _loadingOlder = true;
         try
         {
-            var page = await _api.FetchThreadMessagesAsync(_threadOldestId, ThreadPageSize).ConfigureAwait(false);
+            var page = await _api.FetchThreadMessagesAsync(beforeId, ThreadPageSize).ConfigureAwait(false);
             var done = new TaskCompletionSource<bool>();
             Post(() =>
             {
-                if (!IsThread) { done.TrySetResult(false); return; }
-                var items = BuildThreadItems(page.Messages);
+                if (!IsThread || _threadOldestId != beforeId) { done.TrySetResult(false); return; }
+                var items = BuildThreadItems(page.Messages, Episodes);
                 // The page ends on the day the loaded part starts on: one divider, not two.
                 if (Messages.Count > 0 && Messages[0].Mark == ThreadMark.Day && items.Count > 0
                     && items[^1].CreatedAt.Date == Messages[0].CreatedAt.Date)
@@ -417,7 +424,8 @@ public partial class ChatViewModel
     /// <summary>Stored rows (oldest first) as transcript items with their marks: a day divider
     /// where the day changes (at a user message, so a turn is never split), an episode marker and
     /// digest card where the backend says an episode starts.</summary>
-    private List<ChatMessage> BuildThreadItems(List<Dictionary<string, object?>> rows)
+    private static List<ChatMessage> BuildThreadItems(
+        List<Dictionary<string, object?>> rows, IReadOnlyList<ThreadEpisode> episodes)
     {
         var items = new List<ChatMessage>();
         var segment = new List<Dictionary<string, object?>>();
@@ -445,7 +453,7 @@ public partial class ChatViewModel
                 }
                 if (startsEpisode is long id)
                 {
-                    var episode = Episodes.FirstOrDefault(e => e.Id == id);
+                    var episode = episodes.FirstOrDefault(e => e.Id == id);
                     items.Add(new ChatMessage
                     {
                         Role = MessageRole.System, Mark = ThreadMark.Episode, EpisodeId = id, CreatedAt = at,

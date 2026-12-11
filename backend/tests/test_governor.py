@@ -568,8 +568,15 @@ async def test_governor_auto_unload_callback():
 
 # --- API Endpoints Tests ---
 
+@pytest.fixture
+def api_governor(monkeypatch):
+    instance = ResourceGovernor(enabled=True)
+    monkeypatch.setattr("app.main.governor", instance)
+    return instance
+
+
 @pytest.mark.anyio
-async def test_api_governor_status_and_overrides():
+async def test_api_governor_status_and_overrides(api_governor):
     """Verify /governor/status, /governor/pause, /governor/resume, and /governor/history endpoints."""
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as ac:
         # 1. GET /governor/status
@@ -609,13 +616,13 @@ async def test_api_governor_status_and_overrides():
         assert resume_res.json()["governor_status"] == "IDLE"
 
         # 5. POST /governor/clear-error
-        governor._error_state = True
-        governor._error_reason = "simulated error"
-        assert governor.status == GovernorStatus.ERROR
+        api_governor._error_state = True
+        api_governor._error_reason = "simulated error"
+        assert api_governor.status == GovernorStatus.ERROR
         clear_res = await ac.post("/governor/clear-error")
         assert clear_res.status_code == 200
         assert clear_res.json()["governor_status"] == "IDLE"
-        assert governor.status == GovernorStatus.IDLE
+        assert api_governor.status == GovernorStatus.IDLE
 
         # 6. POST /governor/force-reload
         # Guard test: when healthy and not unloaded -> returns noop
@@ -625,7 +632,7 @@ async def test_api_governor_status_and_overrides():
         assert reload_noop.json()["initiated"] is False
 
         # When pending_reload or unloaded -> returns ok and initiated True
-        governor._pending_reload = True
+        api_governor._pending_reload = True
         reload_res = await ac.post("/governor/force-reload")
         assert reload_res.status_code == 200
         assert reload_res.json()["status"] == "ok"
@@ -640,14 +647,14 @@ async def test_api_governor_status_and_overrides():
 
 
 @pytest.mark.anyio
-async def test_api_models_load_wrapped_in_governor_activity():
+async def test_api_models_load_wrapped_in_governor_activity(api_governor):
     """Verify /models/load wraps execution in governor.activity(ActivityType.MODEL_LOADING)."""
     observed_statuses = []
 
     class FakePM:
         async def ensure_running(self, model_name: str = "main"):
             # Capture governor status during the active load call
-            observed_statuses.append(governor.status)
+            observed_statuses.append(api_governor.status)
             return True
 
     with patch("app.main.get_runtime_process_manager", return_value=FakePM()):
@@ -659,7 +666,7 @@ async def test_api_models_load_wrapped_in_governor_activity():
 
     assert len(observed_statuses) == 1
     assert observed_statuses[0] == GovernorStatus.LOADING
-    assert governor.status == GovernorStatus.IDLE
+    assert api_governor.status == GovernorStatus.IDLE
 
 
 def test_override_expires_at_and_manual_recovery_methods():

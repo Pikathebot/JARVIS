@@ -31,7 +31,7 @@ class ParkedTurn:
     round_index: int
     tools: list[Any]
     model: str
-    thinking: Optional[bool]
+    thinking: Optional[bool | str]  # False, True or an effort level ("low"/"high")
     profile: str
     route_reason: str
     chat_mode: Any
@@ -45,6 +45,7 @@ class ParkedTurn:
     nudged: bool
     claim_checked: bool
     tainted_by: Optional[str]
+    review_progress: Any = None
     expires_at: float = field(default_factory=lambda: time.monotonic() + PARK_SECONDS)
 
 

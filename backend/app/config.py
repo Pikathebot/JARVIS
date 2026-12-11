@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from typing import Optional, List
+from typing import Any, Optional, List
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -17,12 +17,13 @@ class Settings(BaseSettings):
 
     # Engine
     llama_server_exe: str = Field(default="tools/llama-cpp/llama-server.exe", alias="LLAMA_SERVER_EXE")
-    llama_base_url: str = Field(default="http://localhost:8001/v1", alias="LLAMA_BASE_URL")
-    llama_main_model_path: str = Field(default="models/Qwen3.5-9B-Q4_K_M.gguf", alias="LLAMA_MAIN_MODEL_PATH")
+    llama_base_url: str = Field(default="http://localhost:18001/v1", alias="LLAMA_BASE_URL")
+    llama_main_model_path: str = Field(default="models/Spark-X2.6-4B-GGUF/Spark-X2.6-4B-Q4_K_M.gguf", alias="LLAMA_MAIN_MODEL_PATH")
     llama_fast_model_path: str = Field(default="models/Qwen3.5-4B-Q4_K_M.gguf", alias="LLAMA_FAST_MODEL_PATH")
     llama_host: str = Field(default="127.0.0.1", alias="LLAMA_HOST")
-    llama_port: int = Field(default=8001, alias="LLAMA_PORT")
+    llama_port: int = Field(default=18001, alias="LLAMA_PORT")
     llama_startup_timeout_seconds: float = Field(default=90.0, alias="LLAMA_STARTUP_TIMEOUT")
+    llama_warm_on_startup: Optional[bool] = Field(default=None, alias="LLAMA_WARM_ON_STARTUP")
     llama_extra_args: list[str] = Field(default_factory=list, alias="LLAMA_EXTRA_ARGS")
     # Passed through to the llama-server child's environment, not onto its command line: the
     # chat-template kwargs (e.g. Qwen3.5's {"enable_thinking":true}) are only read from the
@@ -39,6 +40,16 @@ class Settings(BaseSettings):
     # back to llama_chat_template_kwargs if unset.
     llama_chat_template_kwargs_fast: Optional[str] = Field(
         default='{"enable_thinking":false}', alias="LLAMA_CHAT_TEMPLATE_KWARGS_FAST"
+    )
+    # Sampling from the model's maker, by file-name substring, in place of the Qwen3.5 values every
+    # other model gets (llamacpp_provider._get_sampling_parameters). An entry may instead hold one
+    # set per profile: "coding" (tools offered) and "general" (no tools).
+    llama_sampling_by_model: dict[str, dict[str, Any]] = Field(
+        default_factory=lambda: {
+            # XHToken/Spark-X2.6-4B card: one setting for everything, top_k off.
+            "Spark-X2.6": {"temperature": 1.0, "top_p": 0.95, "top_k": 0, "min_p": 0.0, "presence_penalty": 0.0},
+        },
+        alias="LLAMA_SAMPLING_BY_MODEL",
     )
 
     # Debug aid: when set, every chat-completions payload sent to llama-server is written to this
@@ -69,7 +80,7 @@ class Settings(BaseSettings):
     captioner_model_path: str = Field(
         default="models/captioner/Qwen3VL-2B-Instruct-Q4_K_M.gguf", alias="CAPTIONER_MODEL_PATH"
     )
-    captioner_port: int = Field(default=8002, alias="CAPTIONER_PORT")
+    captioner_port: int = Field(default=18002, alias="CAPTIONER_PORT")
     captioner_idle_seconds: float = Field(default=300.0, alias="CAPTIONER_IDLE_SECONDS")
     captioner_threads: int = Field(default=0, alias="CAPTIONER_THREADS")  # 0 = llama-server default
     # GPU when the card has room (PLAN 4.30: Qwen3-VL-2B Q4 is 1-3 s/image there vs 14-43 s on the CPU,
@@ -87,6 +98,8 @@ class Settings(BaseSettings):
     llama_max_tokens: int = Field(default=8192, alias="LLAMA_MAX_TOKENS")
     # Tokens of thinking per reply before llama-server ends it (--reasoning-budget); 0 = no limit.
     llama_reasoning_budget: int = Field(default=4096, alias="LLAMA_REASONING_BUDGET")
+    llama_review_write_budget: Optional[int] = Field(default=None, ge=1, alias="LLAMA_REVIEW_WRITE_BUDGET")
+    narrow_review_tools: bool = Field(default=False, alias="NARROW_REVIEW_TOOLS")
     # llama-server slots. Every chat request is pinned to slot 0 (its cached prefix); slot 1 is the
     # thinking narrator's (PLAN 4.23). The KV pool is unified across slots, so 2 costs no VRAM.
     llama_parallel: int = Field(default=2, alias="LLAMA_PARALLEL")
@@ -110,11 +123,11 @@ class Settings(BaseSettings):
 
     # Server & App Configuration
     app_host: str = Field(default="127.0.0.1", alias="APP_HOST")
-    app_port: int = Field(default=8000, alias="APP_PORT")
+    app_port: int = Field(default=18000, alias="APP_PORT")
     # The phone/iPad port (PLAN 4.19, app/remote.py): loopback only, reached through `tailscale
     # serve`; whatever arrives here is remote. 0 = no remote listener (tests).
-    remote_port: int = Field(default=8005, alias="REMOTE_PORT")
-    # Random per launch, set by the desktop app's BackendHost (app/api_token.py). Empty = port 8000 open.
+    remote_port: int = Field(default=18005, alias="REMOTE_PORT")
+    # Random per launch, set by the desktop app's BackendHost (app/api_token.py). Empty = the desktop port is open to local clients.
     api_token: str = Field(default="", alias="JARVIS_API_TOKEN")
     # A relative sqlite path is anchored to the backend directory (see ``database_url_resolved``),
     # not to the process cwd: the app runs with cwd=backend, pytest with cwd=repo root, and the
@@ -123,8 +136,8 @@ class Settings(BaseSettings):
     workspace_path: str = Field(default="./workspace", alias="WORKSPACE_PATH")
     allowed_cors_origins: list[str] = Field(
         default_factory=lambda: [
-            "http://localhost:8000",
-            "http://127.0.0.1:8000",
+            "http://localhost:18000",
+            "http://127.0.0.1:18000",
         ],
         alias="ALLOWED_CORS_ORIGINS"
     )
@@ -232,7 +245,7 @@ class Settings(BaseSettings):
     laya_python: str = Field(default="tools/laya-venv/Scripts/python.exe", alias="LAYA_PYTHON")
     laya_server_script: str = Field(default="scripts/laya_server.py", alias="LAYA_SERVER_SCRIPT")
     laya_model_dir: str = Field(default="tools/laya-voice", alias="LAYA_MODEL_DIR")
-    laya_port: int = Field(default=8004, alias="LAYA_PORT")
+    laya_port: int = Field(default=18004, alias="LAYA_PORT")
     # A plan below this (min over the answers it used) goes to MiniCPM with tools instead.
     voice_mode_min_confidence: float = Field(default=0.5, alias="VOICE_MODE_MIN_CONFIDENCE")
 
@@ -243,18 +256,15 @@ class Settings(BaseSettings):
     # so it is loaded while voice mode is on and the CPU model serves the rest of the time.
     whisper_cpu_model: str = Field(default="small.en", alias="WHISPER_CPU_MODEL")
     whisper_gpu_model: str = Field(default="large-v3-turbo", alias="WHISPER_GPU_MODEL")
-    # ctranslate2 needs cuBLAS 12 / cuDNN 9; the Laya venv's torch ships both. Empty = off.
-    whisper_cuda_dll_dir: str = Field(default="tools/laya-venv/Lib/site-packages/torch/lib",
-                                      alias="WHISPER_CUDA_DLL_DIR")
+    # Optional cuBLAS 12 / cuDNN 9 directory for faster-whisper on CUDA.
+    whisper_cuda_dll_dir: str = Field(default="", alias="WHISPER_CUDA_DLL_DIR")
 
-    # Bark 3.0 Pro (Underdog, a Parakeet-TDT 0.6B fine-tune; English only) is the main speech-to-text
-    # engine, a sidecar in the Laya venv (scripts/bark_server.py). CPU by default, CUDA bf16
-    # (~1.3 GB) while voice mode is on. Whisper above is the fallback when it can't answer.
-    stt_engine: str = Field(default="bark", alias="STT_ENGINE")  # "bark" | "whisper"
+    # CPU Whisper is the default. Existing installs can still opt in to the Bark sidecar.
+    stt_engine: str = Field(default="whisper", alias="STT_ENGINE")  # "whisper" | "bark"
     bark_python: str = Field(default="tools/laya-venv/Scripts/python.exe", alias="BARK_PYTHON")
     bark_server_script: str = Field(default="scripts/bark_server.py", alias="BARK_SERVER_SCRIPT")
     bark_model_dir: str = Field(default="tools/bark-pro", alias="BARK_MODEL_DIR")
-    bark_port: int = Field(default=8006, alias="BARK_PORT")
+    bark_port: int = Field(default=18006, alias="BARK_PORT")
     # Stopped after this long unused on the CPU (~3.4 GB of RAM while it runs); 0 = never.
     bark_idle_seconds: float = Field(default=300.0, alias="BARK_IDLE_SECONDS")
 
@@ -270,7 +280,7 @@ class Settings(BaseSettings):
     rag_embedding_model_path: str = Field(
         default="models/embeddings/nomic-embed-text-v1.5.Q8_0.gguf", alias="RAG_EMBEDDING_MODEL_PATH"
     )
-    rag_embedding_port: int = Field(default=8003, alias="RAG_EMBEDDING_PORT")
+    rag_embedding_port: int = Field(default=18003, alias="RAG_EMBEDDING_PORT")
     rag_embedding_idle_seconds: float = Field(default=300.0, alias="RAG_EMBEDDING_IDLE_SECONDS")
     rag_embedding_threads: int = Field(default=8, alias="RAG_EMBEDDING_THREADS")  # 0 = all cores; 8 keeps a first index off the 95% CPU mark on the 20-thread laptop
     rag_embedding_pooling: str = Field(default="mean", alias="RAG_EMBEDDING_POOLING")

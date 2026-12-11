@@ -73,6 +73,32 @@ async def test_per_tool_timeout_overrides_the_default(pipeline):
 
 
 @pytest.mark.asyncio
+async def test_timed_out_native_worker_still_occupies_its_slot(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from app.agent import tool_pipeline
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def work():
+        started.set()
+        release.wait(3)
+        return "done"
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        monkeypatch.setattr(tool_pipeline, "_native_pool", executor)
+        monkeypatch.setattr(tool_pipeline, "_native_slots", threading.BoundedSemaphore(1))
+        pipeline = ToolPipeline(default_timeout=0.3)
+        try:
+            outcome = await pipeline.run("slow", {}, native=work)
+            assert outcome.timed_out and started.is_set()
+            busy = await pipeline.run("next", {}, native=lambda: pytest.fail("Queued a tool"))
+            assert busy.error and "workers are busy" in busy.result
+        finally:
+            release.set()
+
+
+@pytest.mark.asyncio
 async def test_mcp_coroutine_tools_go_through_the_same_timeout(pipeline):
     async def hangs():
         await asyncio.sleep(5)

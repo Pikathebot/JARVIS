@@ -153,10 +153,12 @@ async def test_stream_accumulates_tool_calls_and_yields_deltas():
 
     with patch.object(provider, "_ensure_server_ready", new_callable=AsyncMock), \
          patch.object(provider, "health_check", return_value=True), \
-         patch("httpx.AsyncClient.stream", return_value=MockStreamContext()):
+         patch("httpx.AsyncClient.stream", return_value=MockStreamContext()) as stream:
         events = []
-        async for ev in provider.stream_chat(messages=[{"role": "user", "content": "Search"}], model="main", tools=[web_search]):
+        async for ev in provider.stream_chat(messages=[{"role": "user", "content": "Search"}], model="main",
+                                            tools=[web_search], reasoning_budget=512):
             events.append(ev)
+        assert stream.call_args.kwargs["json"]["reasoning_budget_tokens"] == 512
 
         # Verify text deltas. Exact chunk boundaries are no longer guaranteed to match the SSE
         # deltas one-to-one: ThinkTagStreamScanner holds back a trailing fragment that could still
@@ -189,7 +191,9 @@ async def test_sampling_profile_parameters_sent_correctly():
         captured_payloads.append(json)
         return mock_resp
 
-    with patch.object(provider, "_ensure_server_ready", new_callable=AsyncMock), \
+    # The profile table, not a maker's: the real main model (Spark) is in LLAMA_SAMPLING_BY_MODEL.
+    with patch.object(settings, "llama_sampling_by_model", {}), \
+         patch.object(provider, "_ensure_server_ready", new_callable=AsyncMock), \
          patch.object(provider, "health_check", return_value=True), \
          patch("httpx.AsyncClient.post", side_effect=capture_post):
         # 1. Profile general

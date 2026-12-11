@@ -103,20 +103,19 @@ public sealed partial class MainWindow
             {
                 QueueChatScrollToEnd();
             }
-            // The Freeform thread pages in older messages as the view nears its top. The
-            // ScrollViewer's anchoring keeps what is on screen in place as they are inserted.
-            if (ChatViewModel.IsThread && _chatScroller.VerticalOffset < ThreadScrollBackSlop
-                && _chatScroller.ScrollableHeight > 0)
-            {
-                _ = ChatViewModel.LoadOlderThreadAsync();
-            }
+            // Layout and auto-follow also change the view while the first page is opening.
+            LoadEarlierChatIfNearTop();
         };
         // A wheel or touchpad scroll upwards lets go at once, even mid-stream, rather than
         // waiting for the next ViewChanged to land (the stream may have moved the end by then).
         _chatScroller.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, e) =>
         {
             _chatUserScroll = true;
-            if (e.GetCurrentPoint(_chatScroller).Properties.MouseWheelDelta > 0) SetChatFollow(false);
+            if (e.GetCurrentPoint(_chatScroller).Properties.MouseWheelDelta > 0)
+            {
+                SetChatFollow(false);
+                LoadEarlierChatIfNearTop();
+            }
         }), handledEventsToo: true);
         _chatScroller.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, e) =>
         {
@@ -124,6 +123,11 @@ public sealed partial class MainWindow
                 or Windows.System.VirtualKey.PageUp or Windows.System.VirtualKey.PageDown
                 or Windows.System.VirtualKey.Home or Windows.System.VirtualKey.End or Windows.System.VirtualKey.Space)
                 _chatUserScroll = true;
+            if (e.Key is Windows.System.VirtualKey.Up or Windows.System.VirtualKey.PageUp or Windows.System.VirtualKey.Home)
+            {
+                SetChatFollow(false);
+                LoadEarlierChatIfNearTop();
+            }
         }), handledEventsToo: true);
         // Touch and precision-touchpad pans.
         _chatScroller.DirectManipulationStarted += (_, _) => _chatUserScroll = true;
@@ -140,6 +144,12 @@ public sealed partial class MainWindow
         }
         else App.Log("chat scroller: no vertical scrollbar found; drags are seen through ViewChanged only");
         QueueChatScrollToEnd();
+    }
+
+    private void LoadEarlierChatIfNearTop()
+    {
+        if (!_chatFollow && ChatViewModel.IsThread && _chatScroller?.VerticalOffset < ThreadScrollBackSlop)
+            _ = ChatViewModel.LoadOlderThreadAsync();
     }
 
     private void OnChatMessagesChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -218,16 +228,21 @@ public sealed partial class MainWindow
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             _chatScrollQueued = false;
-            if (_chatScroller is null || !_chatFollow) return;
-            // Settle layout first so ScrollableHeight is this frame's, not the one before the
-            // last token: scrolling to a stale end and correcting a frame later was the jitter.
-            _chatScroller.UpdateLayout();
-            if (_chatScroller.VerticalOffset < _chatScroller.ScrollableHeight - 0.5)
-            {
-                _chatOwnScroll = true;
-                if (!_chatScroller.ChangeView(null, _chatScroller.ScrollableHeight, null, disableAnimation: true))
-                    _chatOwnScroll = false; // refused: no ViewChanged will come to clear it
-            }
+            ScrollChatToEnd();
         });
+    }
+
+    private void ScrollChatToEnd()
+    {
+        if (_chatScroller is null || !_chatFollow) return;
+        // Settle layout first so ScrollableHeight is this frame's, not the one before the
+        // last token: scrolling to a stale end and correcting a frame later was the jitter.
+        _chatScroller.UpdateLayout();
+        if (_chatScroller.VerticalOffset < _chatScroller.ScrollableHeight - 0.5)
+        {
+            _chatOwnScroll = true;
+            if (!_chatScroller.ChangeView(null, _chatScroller.ScrollableHeight, null, disableAnimation: true))
+                _chatOwnScroll = false; // refused: no ViewChanged will come to clear it
+        }
     }
 }

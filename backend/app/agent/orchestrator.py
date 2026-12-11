@@ -27,7 +27,7 @@ from app.agent.permissions import (
     ChatMode,
     build_confirmation_prompt,
 )
-from app.agent.validator import validate_tool_call, CallHistory
+from app.agent.validator import CallHistory, ValidationResult, validate_tool_call
 from app.agent.thinking_narrator import narrator_for
 from app.agent.thinking_loop import LoopWatch, capped as thinking_capped
 from app.memory.turn_fit import fit_messages, tools_tokens
@@ -40,7 +40,7 @@ from app.agent.memory_capture import capture_memory
 from app.agent.project_capture import capture_project_state, project_cue
 from app.agent import compare, paused_turns, recent_objects, taint, training_log
 from app.agent.research import wants_answer, wants_research
-from app.agent.tools.memory import asks_to_forget
+from app.agent.tools.memory import MEMORY_MAX_CHARS, asks_to_forget
 from app.agent.tools.notes import asks_for_a_tool as notes_asks_for_a_tool, turn_directive as notes_turn_directive
 from app.agent.tools.calendar_events import resolve_action as resolve_calendar_action
 from app.agent.provider_factory import get_model_provider
@@ -51,6 +51,7 @@ from app.memory.compactor import ContextCompactor
 from app.memory.thread import ThreadEpisodes, is_thread, split_new_topic
 from app.skills.loader import SkillsLoader, Skill
 from app.mcp.manager import MCPManager
+from app.secret_scrubbing import scrub_data, scrub_text
 
 logger = logging.getLogger("jarvis.agent.orchestrator")
 
@@ -396,7 +397,7 @@ _NUDGE_CUT_OFF = (
     "and nothing was saved. Write less per call: make the call now with only the first part (about 30 "
     "rows or 3,000 words at most), then add the rest with patch_file, one part per call."
 )
-_NUDGE_UNRUN_CLAIM_FALLBACK ="Correction: I haven't actually done that -- nothing in this turn made that change."
+_NUDGE_UNRUN_CLAIM_FALLBACK = "I couldn't verify that the requested action completed."
 _STUCK_REPLY = (
     "I got stuck repeating the same step, so I stopped there. Tell me what to try next, or ask "
     "again a different way."
@@ -446,7 +447,7 @@ _PROMISE_RE = re.compile(
 )
 _OFFER_RE = re.compile(
     r"\?|\bif you\b|\b(?:when|whenever|once) you\b|\bwant me\b|\bwould you\b|\bshall i\b|\bshould i\b|"
-    r"\blet me know\b",
+    r"\blet me know\b|^\s*(?:say|tell me|pick|choose)\b[^.!?\n]{0,80}\band\s+i(?:'ll| will)\b",
     re.IGNORECASE,
 )
 
@@ -597,8 +598,18 @@ def claimed_actions(content: str) -> list[str]:
 def unbacked_claims(content: str, tools_used: list[Any]) -> list[str]:
     """The claims no successful tool call of the right kind backs this turn."""
     changed = changed_tools(tools_used)
-    return [label for label in claimed_actions(content)
-            if not (changed & _FAMILY_TOOLS[label] if label else changed)]
+    labels = [label for label in claimed_actions(content)
+              if not (changed & _FAMILY_TOOLS[label] if label else changed)]
+    if re.search(r"\b(?:is now in focus|is in focus|is now in the foreground)\b", content, re.IGNORECASE):
+        app_calls = [item for item in tools_used if isinstance(item, dict)
+                     and item.get("tool") in ("launch_app", "focus_app")]
+        focused = app_calls and app_calls[-1].get("status") == "success" and (
+            app_calls[-1].get("tool") == "focus_app"
+            and str(app_calls[-1].get("result", "")).startswith("Brought ")
+        )
+        if app_calls and not focused and "the app" not in labels:
+            labels.append("the app")
+    return labels
 
 
 def nudge_unbacked_claim(labels: list[str], offered: list[str]) -> str:
@@ -634,7 +645,7 @@ def claims_unrun_forget(content: str, user_message: Optional[str], tools_used: l
 
     if not asks_to_forget(user_message or ""):
         return False
-    if any(isinstance(t, dict) and t.get("tool") in _FORGET_TOOLS for t in tools_used or []):
+    if changed_tools(tools_used).intersection(_FORGET_TOOLS):
         return False
     return bool(_FORGOT_CLAIM_RE.search(content or ""))
 
@@ -668,6 +679,11 @@ def changed_tools(tools_used: list[Any]) -> set[str]:
         if not isinstance(item, dict) or item.get("status") in ("error", "timeout"):
             continue
         name = item.get("tool") or item.get("name") or ""
+        result = str(item.get("result") or "")
+        if name == "launch_app" and result.startswith("Not started yet:"):
+            continue
+        if name == "focus_app" and result and not result.startswith("Brought "):
+            continue
         args = item.get("args") or {}
         action = str(args.get("action") or "list").lower()
         if name == "calendar":  # no action + a title and time is an add (calendar_events.resolve_action)
@@ -741,9 +757,8 @@ class TurnMetrics:
         }
 
 
-# A request to *do* something on the machine or in the workspace. Only routing uses it -- such a
-# turn never runs on the fast model, which is offered no tools -- so a false positive costs a
-# little speed, never a wrong answer.
+# A request to do something on the machine or in the workspace. Such a turn needs a model
+# with tools, and its reply waits for the completion-claim check.
 _ACTION_REQUEST_RE = re.compile(
     r"\b(?:open|launch|start|close|quit|exit|kill|end|mute|unmute|volume|louder|quieter|play|"
     r"pause|resume|skip|stop|copy|paste|clipboard|delete|remove|rename|move|create|make|write|"
@@ -824,7 +839,7 @@ def _status_sentence(user_message: str) -> str:
 # the machine, the coding judges, the web's latest. Measured on the eval prompts with
 # scripts/check_turn_routing.py (2026-11-05): "what's on my calendar tomorrow?", "any new emails?",
 # "summarize notes.txt" and "what's today's leetcode daily?" went to the toolless fast model whenever it
-# was the one loaded (after voice mode). Same rule as above: a false positive costs a model swap.
+# was the one loaded (after voice mode). Routing errs on the side of offering tools.
 _NEEDS_LIVE_DATA_RE = re.compile(
     r"\b(?:calendar|agenda|appointments?|e-?mails?|inbox|gmail|drafts?|notes?|to-?dos?|tasks?|reminders?|timers?|"
     r"alarms?|pomodoros?|flash ?cards?|quiz|leetcode|codeforces|atcoder|contests?|arxiv|papers?|news|headlines?|"
@@ -838,6 +853,67 @@ _NEEDS_LIVE_DATA_RE = re.compile(
 def looks_like_action(user_message: str) -> bool:
     text = user_message or ""
     return bool(_ACTION_REQUEST_RE.search(text) or _NEEDS_LIVE_DATA_RE.search(text) or notes_asks_for_a_tool(text))
+
+
+_DEFINITION_QUESTION_RE = re.compile(
+    r"what is (?:(?:a|an) [\w-]+(?: [\w-]+){0,2}|[\w-]+)[?.]?",
+    re.IGNORECASE,
+)
+_DEFINITION_CONTEXT_RE = re.compile(
+    r"\b(?:my|our|your|this|today|tomorrow|tonight|current|latest|now|status|usage|load|"
+    r"level|temperature|reading|remaining|available|free|used|version|model|"
+    r"on|in|of|for|at|from|with|and|or|then)\b",
+    re.IGNORECASE,
+)
+_DEFINITION_NOTE = (
+    "Answer this standalone definition from general knowledge. Do not use tools, search the web, "
+    "or inspect this computer."
+)
+
+
+def _is_standalone_definition(user_message: str) -> bool:
+    question = " ".join(user_message.split())
+    return (
+        _DEFINITION_QUESTION_RE.fullmatch(question) is not None
+        and _ACTION_REQUEST_RE.search(question) is None
+        and _DEFINITION_CONTEXT_RE.search(question) is None
+        and not notes_asks_for_a_tool(question)
+    )
+
+
+def _should_buffer_reply(user_message: str, *, tools_offered: bool) -> bool:
+    # Standalone definitions can stream even when the topic word triggered tool routing.
+    return looks_like_action(user_message) and (not tools_offered or not _is_standalone_definition(user_message))
+
+
+_DAILY_AGENDA_RE = re.compile(
+    r"(?:what (?:do )?(?:i|we) have(?: for)? today"
+    r"|what(?: is|['’]s) on (?:my |our |the )?(?:calendar|agenda|schedule) today"
+    r"|show (?:me )?today['’]s (?:calendar|agenda|schedule))[?.]?",
+    re.IGNORECASE,
+)
+_DAILY_AGENDA_REASONING_TOKENS = 128
+_DAILY_AGENDA_REPLY_NOTE = (
+    "The calendar lookup is complete. For a general rundown of today, also include any commitments "
+    "explicitly stated earlier in this chat that apply today, and distinguish them from calendar entries. "
+    "For a calendar-only question, stick to calendar entries. Keep the answer brief and limit any claim "
+    "of completeness to those sources."
+)
+
+
+def _has_daily_agenda_result(user_message: Any, tools_used: list[dict[str, Any]]) -> bool:
+    if len(tools_used) != 1 or not isinstance(user_message, str):
+        return False
+    item = tools_used[0]
+    if item.get("tool") != "calendar" or item.get("status") != "success":
+        return False
+    args = item.get("args") or {}
+    return (
+        resolve_calendar_action(args.get("action"), args.get("title"), args.get("when"), args.get("event"))
+        == "agenda"
+        and str(args.get("when") or "today").strip().lower() == "today"
+        and _DAILY_AGENDA_RE.fullmatch(" ".join(user_message.split())) is not None
+    )
 
 
 def _with_system_prompt(system_prompt: str, conversation: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -904,6 +980,51 @@ MEMORY_FORGET_NUDGE = (
     "MEMORY: the user wants something forgotten. Call 'forget' with the id of the matching listed "
     "memory (or fix it with remember(replaces=<id>)); saying so without the tool changes nothing."
 )
+
+_DOCUMENT_MEMORY_REQUEST = re.compile(
+    r"\b(?:save|store|keep|put)\b[^.!?\n]{0,120}\b(?:in|to|into)\s+(?:your\s+)?(?:long-term\s+)?memory\b"
+    r"|\bremember\b[^.!?\n]{0,80}\b(?:this|that|the)\s+(?:document|pdf|file|book|report)\b",
+    re.IGNORECASE,
+)
+_DOCUMENT_MEMORY_SOURCE = re.compile(r"\b(?:document|pdf|file|book|report|attachment|docx|xlsx|pptx)\b", re.I)
+_DOCUMENT_MEMORY_EXCLUSION = re.compile(
+    r"\b(?:don't|do not|never|should not|shouldn't|without|how (?:do|can|should|would) I|can I|"
+    r"(?:did|have|do) you)\b", re.I
+)
+_DOCUMENT_MEMORY_RECEIPT = re.compile(
+    r"(?:Remembered|Updated memory|Already remembered as) \[([0-9a-f]{8})\]"
+)
+_DOCUMENT_MEMORY_NOTE = (
+    f"Read the referenced document and call remember with one plain summary of at most {MEMORY_MAX_CHARS} characters. "
+    "Save the summary in memory and confirm it only after the tool returns a memory ID."
+)
+_REVIEW_TOOLS = frozenset({"find_files", "read_file", "write_file"})
+
+
+def document_memory_request(message: str) -> bool:
+    if not _DOCUMENT_MEMORY_SOURCE.search(message):
+        return False
+    for clause in re.split(r"(?<=[.!?])\s+|[,;\n]", message.replace("’", "'")):
+        match = _DOCUMENT_MEMORY_REQUEST.search(clause)
+        if match and not _DOCUMENT_MEMORY_EXCLUSION.search(clause[:match.start()]):
+            return True
+    return False
+
+
+def document_memory_id(tools_used: list[dict[str, Any]]) -> str:
+    for item in reversed(tools_used):
+        if item.get("tool") == "remember" and item.get("status") == "success":
+            match = _DOCUMENT_MEMORY_RECEIPT.match(str(item.get("result", "")))
+            if match:
+                return match[1]
+    return ""
+
+
+def document_memory_reply(tools_used: list[dict[str, Any]]) -> str:
+    memory_id = document_memory_id(tools_used)
+    if memory_id:
+        return f"Saved a document summary to memory (ID `{memory_id}`)."
+    return "I couldn’t verify a saved memory for this document."
 
 
 def memory_cue(user_message: str) -> str:
@@ -1414,7 +1535,7 @@ class AgentOrchestrator:
             (tc.get("function", {}).get("name") or tc.get("name") or "?") if isinstance(tc, dict) else str(tc)
             for tc in (tool_calls or [])
         ]
-        head = (content or "").strip().replace("\n", " ")
+        head = scrub_text(content or "").strip().replace("\n", " ")
         if len(head) > 160:
             head = head[:160] + "..."
         if self.is_ephemeral:  # off the record: nothing of the reply reaches backend.log
@@ -1604,11 +1725,14 @@ class AgentOrchestrator:
         attachments: Optional[list[dict[str, Any]]] = None,
         voice_route: Optional[str] = None,
         new_topic: bool = False,
+        thinking_level: Optional[str] = None,
     ):
         """
         Asynchronously streams chat tokens, tool execution events, and metadata.
         Yields JSON event dictionaries: {"event": "...", "data": {...}}
         """
+        user_message = scrub_text(user_message)
+        attachments = scrub_data(attachments)
         voice_route = _effective_voice_route(voice_route)
         if voice_route:
             requested_model = "fast"
@@ -1703,7 +1827,8 @@ class AgentOrchestrator:
         recent_objects.begin_turn(session_id)
         turn_context = build_turn_context(skill_prompt_injection, profile_context=self._space_context(effective_mode_str, resolved_project_id, workspace_path),
                                           recent=recent_objects.describe(session_id))
-        cue = "" if self.is_ephemeral else memory_cue(user_message)
+        save_document_request = not self.is_ephemeral and document_memory_request(user_message)
+        cue = "" if self.is_ephemeral or save_document_request else memory_cue(user_message)
         # Only "forget" is nudged inside the turn (it needs the listed ids); saving is left to the
         # post-reply capture, which judged better than an in-turn nudge: that one fired on "always"
         # in a question and saved junk, and added near-duplicates of listed memories.
@@ -1721,6 +1846,9 @@ class AgentOrchestrator:
         is_fast = "fast" in (decision.model or "").lower() or decision.mode == "fast"
         decision, is_fast = self._prefer_seeing_slot(decision, is_fast, attachments)
         decision, is_fast, thinking = self._prefer_loaded_slot(decision, is_fast, requested_model, user_message)
+        if thinking_level and not is_fast and not voice_route:
+            # The composer's level (off / low / high effort); the fast model never thinks.
+            thinking = False if thinking_level == "off" else thinking_level
         if voice_route:
             # Voice mode: MiniCPM is the only chat model loaded and it keeps the space's tools on
             # every voice turn (one fixed list, so its prompt prefix stays cached); what this turn
@@ -1746,6 +1874,23 @@ class AgentOrchestrator:
             # "note that ..." / "I bought the milk" got "Noted, sir." and no call (PLAN 4.16 eval):
             # point at notes/tasks for this turn only. Ephemeral chats can't write them, so no pointer.
             turn_directive = "\n\n".join(d for d in (turn_directive, notes_turn_directive(user_message)) if d)
+            if save_document_request and "remember" in self._tool_names(combined_tools):
+                turn_directive = "\n\n".join(d for d in (turn_directive, _DOCUMENT_MEMORY_NOTE) if d)
+        if (settings.narrow_review_tools and not voice_route and not is_fast
+                and decision.provider == "llama_cpp" and "long_review" in active_skill_names
+                and re.search(r"\.pdf\b", user_message, re.IGNORECASE)
+                and not save_document_request):
+            combined_tools = [tool for tool in combined_tools if getattr(tool, "__name__", "") in _REVIEW_TOOLS]
+        if combined_tools and re.search(r"(?i)\.pptx\b|\bpowerpoint\b", user_message):
+            slide_format = (
+                "When writing a PowerPoint deck with write_file, pass one Markdown block per slide. "
+                "Start each slide with '# Title'. Between slides put a line containing only '---'. "
+                "For notes on a slide, put 'Notes:' followed by the notes at the end of that slide's block. "
+                "Example content for exactly two slides:\n"
+                "# First slide\n- First point\n---\n# Second slide\n- Second point\nNotes: Explain the second point.\n"
+                "Use the requested slide count. Check the slide and speaker-notes counts returned by write_file before reporting success."
+            )
+            turn_directive = "\n\n".join(d for d in (turn_directive, slide_format) if d)
         from app.agent.runtime_process_manager import context_window_for
 
         resolved_ctx_tokens = context_window_for("fast" if is_fast else "main")
@@ -1774,8 +1919,12 @@ class AgentOrchestrator:
             return
 
         # 2a. A hardware question on the tool-less fast model: read the machine first.
+        standalone_definition = (
+            decision.provider == "llama_cpp" and not attachments and not voice_route
+            and _is_standalone_definition(user_message)
+        )
         pre_tools: list[dict[str, Any]] = []
-        if self._should_pre_status(user_message, combined_tools, voice_route):
+        if not standalone_definition and self._should_pre_status(user_message, combined_tools, voice_route):
             yield {"event": "tool_start", "data": {"tool": "get_system_status", "args": {}}}
             item, found = await self._pre_status(active_session_id, tool_context)
             yield {"event": "tool_end", "data": item}
@@ -1784,7 +1933,9 @@ class AgentOrchestrator:
                 turn_context = "\n\n".join([turn_context, _pre_status_block(found, _status_sentence(user_message))])
 
         # 2b. A clearly recent question: research before the model (PLAN 4.13 #7)
-        if self._should_pre_research(user_message, combined_tools, voice_route, approved_action_ids):
+        if not standalone_definition and self._should_pre_research(
+            user_message, combined_tools, voice_route, approved_action_ids
+        ):
             item = {"tool": "research", "args": {"question": user_message}}
             yield {"event": "tool_start", "data": dict(item)}
             item, found = await self._pre_research(active_session_id, user_message, tool_context)
@@ -1820,6 +1971,10 @@ class AgentOrchestrator:
                 from app.memory.context_manager import NO_PASSAGES_NOTE
                 turn_directive = "\n\n".join(d for d in (turn_directive, NO_PASSAGES_NOTE) if d)
 
+        definition_only = standalone_definition and bool(combined_tools) and not retrieved_chunks
+        if definition_only:
+            turn_directive = "\n\n".join(d for d in (turn_directive, _DEFINITION_NOTE) if d)
+
         # 4. Strict Tier-Based Token Budgeting
         # A compacted Workspace session: its summary plus the rows after it (the thread's own fold
         # already does this for Freeform).
@@ -1843,6 +1998,8 @@ class AgentOrchestrator:
             history_rows=thread_ctx.rows if thread_ctx else (ws_history[0] if ws_history else None),
             history_preamble=thread_ctx.preamble if thread_ctx else (ws_history[1] if ws_history else None),
         )
+
+        context_pkg.messages = scrub_data(context_pkg.messages)
 
         # 5. Emit retrieval_context SSE event for UI observability
         yield {
@@ -1897,6 +2054,7 @@ class AgentOrchestrator:
             tool_context=tool_context,
             thinking=thinking,
             prior_tools=pre_tools,
+            definition_only=definition_only,
         ):
             if ev.get("event") == "tool_start" and (ev.get("data") or {}).get("tool") == "remember":
                 saved_in_turn = True
@@ -1916,11 +2074,14 @@ class AgentOrchestrator:
                 # The open topic gets its name from the model after its first reply, and a new
                 # one every few turns (PLAN 4.18): the turn's own context, so the cache holds.
                 if thread_ctx is not None and decision.provider == "llama_cpp" and not is_fast:
+                    from app.agent.runtime_process_manager import get_runtime_process_manager
                     from app.memory import thread_titles
+                    runtime = get_runtime_process_manager()
                     thread_titles.schedule(
                         target_provider, decision.model,
                         _with_system_prompt(context_pkg.system_prompt, context_pkg.messages), answer or "",
-                        combined_tools, self.memory_store, active_session_id, thread_ctx.episode["id"])
+                        combined_tools, self.memory_store, active_session_id, thread_ctx.episode["id"],
+                        can_use_model=lambda: runtime.is_running() and runtime.current_model_kind == decision.model)
                 # Past 80% of the window: summarize in the background before the next turn.
                 peak = ((ev.get("data") or {}).get("metrics") or {}).get("peak_tokens")
                 if (not self.is_ephemeral and decision.provider == "llama_cpp" and not is_fast
@@ -2101,9 +2262,10 @@ class AgentOrchestrator:
         compaction_info: Optional[dict] = None,
         workspace_path: Optional[str | Path] = None,
         tool_context: Optional[dict[str, Any]] = None,
-        thinking: Optional[bool] = None,
+        thinking: Optional[bool | str] = None,
         prior_tools: Optional[list[dict[str, Any]]] = None,
         resume: Optional[paused_turns.ParkedTurn] = None,
+        definition_only: bool = False,
     ):
         ws_root = Path(workspace_path or settings.workspace_path).resolve()
         tool_ctx = dict(tool_context or {"workspace_path": str(ws_root), "session_id": session_id})
@@ -2123,6 +2285,18 @@ class AgentOrchestrator:
         messages = _with_system_prompt(system_prompt, conversation_messages)
 
         tools_used: list[dict[str, Any]] = prior
+        user_message = tool_ctx.get("user_message")
+        if user_message is None:
+            user_message = next((m.get("content") for m in reversed(conversation_messages)
+                                 if m.get("role") == "user"), "")
+        buffer_reply = isinstance(user_message, str) and _should_buffer_reply(user_message, tools_offered=bool(tools))
+        offered = set(self._tool_names(tools))
+        save_document = (not self.is_ephemeral and isinstance(user_message, str)
+                         and document_memory_request(user_message) and "remember" in offered)
+        review = None
+        if "long_review" in (active_skills or []) and {"read_file", "write_file"} <= offered:
+            from app.agent.review_progress import ReviewProgress
+            review = ReviewProgress(str(ws_root))
         said: list[str] = []  # text streamed beside this turn's tool calls, kept if it stops to ask
         final_nudge = _NUDGE_FINAL  # the loop ran out of rounds unless a repeat says otherwise
         nudged = False
@@ -2137,8 +2311,12 @@ class AgentOrchestrator:
             nudged, claim_checked = resume.nudged, resume.claim_checked
             tainted_by = resume.tainted_by or tainted_by
             first_round = resume.round_index
+            review = resume.review_progress
+        narrow_review = review is not None and settings.narrow_review_tools and offered == _REVIEW_TOOLS
+        definition_retry = False
 
         for iteration in range(first_round, max_iterations):
+            hold_text = buffer_reply or bool(tools_used) or review is not None or save_document
             replaying = resume is not None
             if resume is not None:
                 # The paused round's calls exactly as the model made them; its text already showed.
@@ -2147,17 +2325,38 @@ class AgentOrchestrator:
             else:
                 logger.info("Offering %d tools to '%s': %s", len(tools or []), model, self._tool_names(tools))
                 messages = self._fit_to_window(messages, tools, model, metrics)
+                if review and (note := review.check_context(messages)):
+                    messages.append({"role": "user", "content": note})
+                request_options = {}
+                round_messages = messages
+                reasoning_budget = None
+                concise_agenda = False
+                if review and review.ready_to_write:
+                    reasoning_budget = settings.llama_review_write_budget
+                elif thinking is not False and _has_daily_agenda_result(user_message, tools_used):
+                    concise_agenda = True
+                    reasoning_budget = _DAILY_AGENDA_REASONING_TOKENS
+                    if settings.llama_reasoning_budget > 0:
+                        reasoning_budget = min(reasoning_budget, settings.llama_reasoning_budget)
+                if reasoning_budget is not None:
+                    from app.agent.llamacpp_provider import LlamaCppProvider
+                    if isinstance(provider, LlamaCppProvider):
+                        request_options["reasoning_budget"] = reasoning_budget
+                        if concise_agenda:
+                            round_messages = messages + [{"role": "user", "content": _DAILY_AGENDA_REPLY_NOTE}]
                 stream_gen = provider.stream_chat(
                     model=model,
-                    messages=messages,
+                    messages=round_messages,
                     tools=tools if tools else None,
                     profile=profile,
                     thinking=thinking,
+                    **request_options,
                 )
 
                 done_event = None
                 accumulated_tool_calls = []
                 accumulated_reasoning: list[str] = []
+                held_deltas: list[str] = []
                 narrator = narrator_for(provider, model, thinking)
                 loop_watch = LoopWatch()
 
@@ -2167,7 +2366,10 @@ class AgentOrchestrator:
                         if event_type == "text_delta":
                             if narrator:
                                 narrator.stop()
-                            yield {"event": "token", "data": {"delta": ev.get("content", "")}}
+                            if hold_text:
+                                held_deltas.append(ev.get("content", ""))
+                            else:
+                                yield {"event": "token", "data": {"delta": ev.get("content", "")}}
                         elif event_type == "reasoning_delta":
                             accumulated_reasoning.append(ev.get("content", ""))
                             yield {"event": "reasoning", "data": {"delta": ev.get("content", "")}}
@@ -2183,7 +2385,8 @@ class AgentOrchestrator:
                         elif event_type == "tool_draft":
                             if narrator:
                                 narrator.stop()
-                            yield {"event": "tool_draft", "data": {"tool": ev.get("tool", "tool"), "args_delta": ev.get("args_delta", "")}}
+                            if not definition_only:
+                                yield {"event": "tool_draft", "data": {"tool": ev.get("tool", "tool"), "args_delta": ev.get("args_delta", "")}}
                         elif event_type == "tool_call":
                             accumulated_tool_calls.append(ev.get("tool_call"))
                         elif event_type == "done":
@@ -2199,7 +2402,7 @@ class AgentOrchestrator:
 
                 raw_done = done_event.get("raw", {}) if done_event else {}
                 metrics.add_round(raw_done)
-                content = raw_done.get("content", "") or ""
+                content = raw_done.get("content", "") or "".join(held_deltas)
                 tool_calls = accumulated_tool_calls or raw_done.get("tool_calls")
                 full_reasoning = "".join(accumulated_reasoning) or raw_done.get("reasoning", "") or ""
                 self._log_model_reply(model, content, tool_calls)
@@ -2236,7 +2439,30 @@ class AgentOrchestrator:
                         tool_calls = extracted_calls
                         content = cleaned_content
 
+            if definition_only and tool_calls:
+                # Keep schemas in the prompt for cache reuse. A definition cannot dispatch calls.
+                metrics.send_back("definition-tool-skipped", content, _DEFINITION_NOTE)
+                final_nudge = _DEFINITION_NOTE
+                definition_retry = True
+                break
+
+            unrun_forget = claims_unrun_forget(content, tool_ctx.get("user_message"), tools_used)
+            unbacked = unbacked_claims(content, tools_used) if tools else []
+            if hold_text and tool_calls:
+                # A draft beside calls still waiting to run cannot report their completion.
+                if unrun_forget or unbacked or save_document or (review and review.incomplete):
+                    content = ""
+                elif content.strip() and not replaying:
+                    yield {"event": "token", "data": {"delta": content}}
+
             if not tool_calls:
+                if (review and review.incomplete and review.total != review.saved_through
+                        and not review.retried and iteration + 1 < max_iterations):
+                    review.retried = True
+                    note = f"{review.status()} {review.next_step()}"
+                    metrics.send_back("review-incomplete", content, note)
+                    messages.append({"role": "user", "content": note})
+                    continue
                 if not content.strip():
                     # Thinking models sometimes close their reasoning ("Found it. Now I'll delete
                     # the file.") and stop without the call. Once, ask for the action itself --
@@ -2253,29 +2479,42 @@ class AgentOrchestrator:
                     metrics.nets.append("re-asked")
                     synth_response = await provider.chat(model=model, messages=messages, profile=profile, thinking=thinking)
                     content = synth_response.get("message", {}).get("content", "") or full_reasoning.strip()
-                    yield {"event": "token", "data": {"delta": content}}
+                    if not hold_text:
+                        yield {"event": "token", "data": {"delta": content}}
+                    unrun_forget = claims_unrun_forget(content, tool_ctx.get("user_message"), tools_used)
+                    unbacked = unbacked_claims(content, tools_used) if tools else []
+                    if hold_text and not tools and claims_without_tools(content, tool_ctx.get("user_message")):
+                        content = _NO_TOOLS_REPLY
 
-                # Said it acted, but nothing ran this turn: once, send it back with the tools
-                # still offered. The claim has already streamed, so the retry follows it after a
-                # paragraph break; only the retry's text is kept in history.
-                if tools and not claim_checked and claims_unrun_forget(content, tool_ctx.get("user_message"), tools_used):
+                # Give the model one chance to run the missing action or report what happened.
+                if save_document and not claim_checked and not document_memory_id(tools_used):
+                    claim_checked = True
+                    metrics.send_back("document-memory", content, _DOCUMENT_MEMORY_NOTE)
+                    messages.append({"role": "user", "content": _DOCUMENT_MEMORY_NOTE})
+                    continue
+                if tools and not claim_checked and unrun_forget:
                     claim_checked = True
                     logger.info("Model '%s' said something was forgotten with no forget call; sending it back once.", model)
                     note = nudge_unrun_forget(self._tool_names(tools))
                     metrics.send_back("forget-checked", content, note)
                     messages.append({"role": "assistant", "content": content})
                     messages.append({"role": "user", "content": note})
-                    yield {"event": "token", "data": {"delta": "\n\n"}}
+                    if not hold_text:
+                        yield {"event": "token", "data": {"delta": "\n\n"}}
                     continue
-                if tools and not claim_checked and (unbacked := unbacked_claims(content, tools_used)):
+                if tools and not claim_checked and unbacked:
                     claim_checked = True
                     logger.info("Model '%s' claimed %s with no tool call backing it; sending it back once.",
                                 model, unbacked)
                     note = nudge_unbacked_claim(unbacked, self._tool_names(tools))
+                    if unbacked == ["the app"] and "launch_app" in changed_tools(tools_used):
+                        note = ("The launch request went through, but that doesn't verify which window is in front. "
+                                "Report the launch request and say focus is unverified.")
                     metrics.send_back("claim-checked", content, note)
                     messages.append({"role": "assistant", "content": content})
                     messages.append({"role": "user", "content": note})
-                    yield {"event": "token", "data": {"delta": "\n\n"}}
+                    if not hold_text:
+                        yield {"event": "token", "data": {"delta": "\n\n"}}
                     continue
                 if tools and not tools_used and not claim_checked and promises_a_lookup(content):
                     claim_checked = True
@@ -2283,7 +2522,8 @@ class AgentOrchestrator:
                     metrics.send_back("lookup-checked", content, _NUDGE_UNRUN_LOOKUP)
                     messages.append({"role": "assistant", "content": content})
                     messages.append({"role": "user", "content": _NUDGE_UNRUN_LOOKUP})
-                    yield {"event": "token", "data": {"delta": "\n\n"}}
+                    if not hold_text:
+                        yield {"event": "token", "data": {"delta": "\n\n"}}
                     continue
                 if tools and not claim_checked and writes_a_call_as_text(content, self._tool_names(tools)):
                     claim_checked = True
@@ -2291,8 +2531,21 @@ class AgentOrchestrator:
                     metrics.send_back("text-call-checked", content, _NUDGE_CALL_AS_TEXT)
                     messages.append({"role": "assistant", "content": content})
                     messages.append({"role": "user", "content": _NUDGE_CALL_AS_TEXT})
-                    yield {"event": "token", "data": {"delta": "\n\n"}}
+                    if not hold_text:
+                        yield {"event": "token", "data": {"delta": "\n\n"}}
                     continue
+
+                if hold_text:
+                    if unrun_forget or unbacked:
+                        content = _NUDGE_UNRUN_CLAIM_FALLBACK
+                    if review and review.incomplete:
+                        content = review.status()
+                    elif review and review.source:
+                        content = f"{content}\n\n{review.status()}".strip()
+                    if save_document:
+                        content = document_memory_reply(tools_used)
+                    if content:
+                        yield {"event": "token", "data": {"delta": content}}
 
                 self.memory_store.append_message(
                     session_id, role="assistant", content=content, reasoning_content=full_reasoning or None
@@ -2321,16 +2574,29 @@ class AgentOrchestrator:
                 return
 
             normalized_tool_calls = []
+            review_write_seen = False
             for tc in tool_calls:
                 func_data = tc.get("function", {})
                 fn_name = func_data.get("name", "")
                 fn_args = func_data.get("arguments", {})
                 fn_name, fn_args = self._upgrade_search(
                     fn_name, fn_args if isinstance(fn_args, dict) else {}, tools, tool_ctx)
+                if review and fn_name == "read_file" and not tc.get("cut_off"):
+                    fn_args = review.read_args(gate_args(fn_name, fn_args))
+                    func_data["arguments"] = fn_args
+                review_error = None
+                if review and fn_name == "write_file" and not tc.get("cut_off"):
+                    if review_write_seen:
+                        review_error = "Save one review batch per tool round. " + review.next_step()
+                    else:
+                        fn_args, review_error = review.prepare_write(gate_args(fn_name, fn_args))
+                        review_write_seen = bool(review.source)
+                        func_data["arguments"] = fn_args
                 normalized_tool_calls.append({
                     "id": tc.get("id", f"call_{uuid.uuid4().hex[:8]}"),
                     "name": fn_name,
-                    "args": fn_args
+                    "args": fn_args,
+                    "review_error": review_error,
                 })
 
             # A call cut off at the reply's length cap is unfinished JSON: it can't run, and the gate
@@ -2340,6 +2606,9 @@ class AgentOrchestrator:
             if cut is not None and not replaying:
                 name = cut.get("function", {}).get("name", "the tool")
                 note = _NUDGE_CUT_OFF.format(tool=name, chars=cut["cut_off"])
+                if review and review.source and name == "write_file":
+                    note = (f"The report write was cut off and did not run. Read a smaller batch from "
+                            f"source line {review.saved_through + 1}, then save just that batch.")
                 logger.info("Model '%s' was cut off mid-call (%s, %d chars); sending it back.", model, name, cut["cut_off"])
                 metrics.send_back("cut-off", content, note)
                 messages.append({"role": "assistant", "content": content or ""})
@@ -2363,9 +2632,11 @@ class AgentOrchestrator:
                 metrics.nets.append("call-cap")
                 break
 
-            batch_result = evaluate_tool_calls_batch(
+            batch_result = await asyncio.to_thread(
+                evaluate_tool_calls_batch,
                 tool_calls=[{"name": tc["name"], "args": gate_args(tc["name"], tc["args"])}
-                            for tc in normalized_tool_calls],
+                            for tc in normalized_tool_calls
+                            if not tc["review_error"] and (not narrow_review or tc["name"] in offered)],
                 approved_action_ids=approved_action_ids,
                 chat_mode=chat_mode,
                 workspace_path=str(ws_root),
@@ -2410,7 +2681,7 @@ class AgentOrchestrator:
                     workspace_path=str(ws_root), tool_context=dict(tool_context or {}),
                     max_iterations=max_iterations, tools_used=tools_used, metrics=metrics,
                     call_history=call_history, nudged=nudged, claim_checked=claim_checked, tainted_by=tainted_by,
-                    expires_at=time.monotonic() + park_for,
+                    review_progress=review, expires_at=time.monotonic() + park_for,
                 ))
                 prompt = build_confirmation_prompt(
                     pending_list, persona_manager.get_active(), re_asked=registry.last_ask_was_repeat
@@ -2444,13 +2715,14 @@ class AgentOrchestrator:
                 call_history.record(t_name, t_args)
                 yield {"event": "tool_start", "data": {"tool": t_name, "args": t_args}}
 
-                schema = get_tool_schema(t_name)
-                val_result = await validate_tool_call(
-                    tool_name=t_name,
-                    raw_args=t_args,
-                    schema=schema,
-                    repair_attempt=0
-                )
+                if tc["review_error"]:
+                    val_result = ValidationResult(valid=False, tool_name=t_name, args=t_args, error=tc["review_error"])
+                elif narrow_review and t_name not in offered:
+                    val_result = ValidationResult(valid=False, tool_name=t_name, args=t_args,
+                                                  error="Tool unavailable for this review. Use an offered tool.")
+                else:
+                    val_result = await validate_tool_call(tool_name=t_name, raw_args=t_args,
+                                                          schema=get_tool_schema(t_name), repair_attempt=0)
                 if not val_result.valid:
                     result_str = f"Validation Error for {t_name}: {val_result.error}"
                     is_ok = False
@@ -2484,14 +2756,23 @@ class AgentOrchestrator:
                     result_str = f"{result_str}\n\n{hint}"
                     metrics.nets.append("result-hint")
                 model_content = await self._tool_message_content(t_name, result_str, model, tool_ctx.get("user_message"))
+                # A described image is kept as its description; per-turn review progress stays in
+                # the current model conversation and the parked continuation.
+                stored = model_content if isinstance(model_content, str) else result_str
+                if review and val_result.valid:
+                    progress_note = review.record(t_name, val_result.args or t_args, outcome.result,
+                                                  outcome.ok, outcome.truncated, t_id)
+                    if isinstance(model_content, str):
+                        if t_name == "read_file":
+                            model_content = review.number_source_lines(t_id, model_content)
+                        if progress_note:
+                            model_content = f"{model_content}\n\nReview progress: {progress_note}"
                 messages.append({
                     "role": "tool",
                     "tool_call_id": t_id,
                     "name": t_name,
                     "content": model_content
                 })
-                # A described image is kept as its description; pixels never go into history.
-                stored = model_content if isinstance(model_content, str) else result_str
                 self._persist_tool_result(session_id, t_id, t_name, t_args, stored, reasoning=round_reasoning)
                 round_reasoning = None
         else:
@@ -2504,20 +2785,24 @@ class AgentOrchestrator:
         messages.append({"role": "user", "content": final_nudge})
         messages = self._fit_to_window(messages, tools, model, metrics)
         content, reasoning_parts, called = "", [], False
+        hold_text = definition_retry or buffer_reply or bool(tools_used) or review is not None or save_document
         async for ev in provider.stream_chat(model=model, messages=messages, tools=tools if tools else None,
                                              profile=profile, thinking=thinking):
             kind = ev.get("event")
             if kind == "text_delta":
                 content += ev.get("content", "")
-                yield {"event": "token", "data": {"delta": ev.get("content", "")}}
+                if not hold_text:
+                    yield {"event": "token", "data": {"delta": ev.get("content", "")}}
             elif kind == "reasoning_delta":
                 reasoning_parts.append(ev.get("content", ""))
                 yield {"event": "reasoning", "data": {"delta": ev.get("content", "")}}
             elif kind == "tool_call":
                 called = True
             elif kind == "done":
-                metrics.add_round(ev.get("raw", {}) or {})
-                content = content or (ev.get("raw", {}) or {}).get("content", "") or ""
+                raw_done = ev.get("raw", {}) or {}
+                metrics.add_round(raw_done)
+                called = called or bool(raw_done.get("tool_calls"))
+                content = content or raw_done.get("content", "") or ""
             elif kind == "error":
                 yield {"event": "error", "data": {"error": ev.get("message", "Stream error")}}
                 return
@@ -2525,7 +2810,7 @@ class AgentOrchestrator:
         # look at the drives"): ask once more without tools, and show that instead of what streamed.
         # 2026-10-23 the raw <tool_call> reached the user twice (PLAN 4.23c).
         content, text_calls = extract_tool_calls_from_text(content) if content else (content, [])
-        replaced = bool(text_calls)
+        replaced = definition_retry or bool(text_calls)
         if text_calls:
             logger.info("Model '%s' wrote a call as text in its final answer; asking again without tools.", model)
             metrics.nets.append("final-text-call")
@@ -2535,21 +2820,34 @@ class AgentOrchestrator:
             content, again = extract_tool_calls_from_text(content) if content else (content, [])
             if again or not content.strip():
                 content = "".join(reasoning_parts).strip() if not again and not replaced else _STUCK_REPLY
-            if not replaced:
+            if not replaced and not hold_text:
                 yield {"event": "token", "data": {"delta": content}}
-        # No rounds left to send a claim back for its call, so ask once, without tools, for what really
-        # happened and add it after the claim. 2026-11-09 Spark: "I have written the detailed report to
-        # lonely_analysis.md" after only reads; no file existed (PLAN 4.36).
-        if tools and content.strip() and (unbacked := unbacked_claims(content, tools_used)):
-            note = nudge_unbacked_claim(unbacked, [])
+        # Out of tool rounds, ask for a grounded account without offering tools again.
+        unrun_forget = claims_unrun_forget(content, tool_ctx.get("user_message"), tools_used)
+        unbacked = unbacked_claims(content, tools_used) if tools else []
+        if unrun_forget or unbacked:
+            note = ("No forget tool succeeded in this turn. Say that nothing was forgotten or deleted."
+                    if unrun_forget else nudge_unbacked_claim(unbacked, []))
             metrics.send_back("claim-checked", content, note)
-            logger.info("Model '%s' claimed %s in its out-of-rounds answer; asking for a correction.", model, unbacked)
             fix = await provider.chat(model=model, profile=profile, thinking=False, messages=messages + [
                 {"role": "assistant", "content": content}, {"role": "user", "content": note}])
-            fix = (fix.get("message", {}).get("content", "") or "").strip() or _NUDGE_UNRUN_CLAIM_FALLBACK
-            if not replaced:
-                yield {"event": "token", "data": {"delta": "\n\n" + fix}}
-            content = f"{content}\n\n{fix}"
+            fix = (fix.get("message", {}).get("content", "") or "").strip()
+            if (not fix or unbacked_claims(fix, tools_used)
+                    or claims_unrun_forget(fix, tool_ctx.get("user_message"), tools_used)
+                    or writes_a_call_as_text(fix, self._tool_names(tools))):
+                fix = _NUDGE_UNRUN_CLAIM_FALLBACK
+            content = fix
+            replaced = replaced or not hold_text
+        elif hold_text and not tools and claims_without_tools(content, tool_ctx.get("user_message")):
+            content = _NO_TOOLS_REPLY
+        if review and review.incomplete:
+            content = review.status()
+        elif review and review.source:
+            content = f"{content}\n\n{review.status()}".strip()
+        if save_document:
+            content = document_memory_reply(tools_used)
+        if hold_text and content:
+            yield {"event": "token", "data": {"delta": content}}
         full_reasoning = "".join(reasoning_parts)
         self.memory_store.append_message(
             session_id, role="assistant", content=content, reasoning_content=full_reasoning or None

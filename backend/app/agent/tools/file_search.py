@@ -1,10 +1,12 @@
 import heapq
 import os
-import re
 import logging
 import time
 from pathlib import Path
 from typing import Optional
+
+import regex
+
 from app.config import settings
 from app.agent.tools.paths import is_inside, resolve_tool_path
 from app.agent.tools.file_kinds import CLUTTER_DIRS, file_facts, is_binary
@@ -13,6 +15,8 @@ RANK_SCAN_CAP = 200_000  # find_files weighs this many matches at most
 RANK_SCAN_SECONDS = 20.0
 GREP_MAX_BYTES = 5 * 1024 * 1024
 GREP_LINE_CHARS = 200
+GREP_MATCH_SECONDS = 0.25
+GREP_SCAN_SECONDS = 10.0
 
 
 def _around(line: str, start: int, end: int) -> str:
@@ -153,16 +157,17 @@ def grep_in_files(
     if not target_path.exists():
         return f"Error: Target path '{path}' does not exist within workspace '{ws_root}'."
 
-    flags = 0 if case_sensitive else re.IGNORECASE
+    flags = regex.VERSION0 | (0 if case_sensitive else regex.IGNORECASE)
     try:
-        regex = re.compile(clean_pattern, flags)
-    except re.error as e:
+        compiled = regex.compile(clean_pattern, flags)
+    except regex.error:
         # Fallback to literal search if pattern has unescaped regex special chars
-        regex = re.compile(re.escape(clean_pattern), flags)
+        compiled = regex.compile(regex.escape(clean_pattern), flags)
 
     matched_results = []
     total_matches = 0
     skipped = 0
+    deadline = time.monotonic() + GREP_SCAN_SECONDS
 
     def search_file(fpath: Path):
         nonlocal total_matches, skipped
@@ -175,7 +180,10 @@ def grep_in_files(
             return
         rel_p = os.path.relpath(fpath, shown_from).replace(os.sep, "/")
         for idx, line in enumerate(lines):
-            m = regex.search(line)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            m = compiled.search(line, timeout=min(GREP_MATCH_SECONDS, remaining))
             if not m:
                 continue
             matched_results.append({
@@ -189,19 +197,29 @@ def grep_in_files(
             if total_matches >= max_matches:
                 return
 
-    if target_path.is_file():
-        search_file(target_path)
-    else:
-        for root, dirs, files in os.walk(target_path):
-            dirs[:] = [d for d in dirs if d not in CLUTTER_DIRS]
-            for fname in files:
-                search_file(Path(root) / fname)
+    timed_out = False
+    try:
+        if target_path.is_file():
+            search_file(target_path)
+        else:
+            for root, dirs, files in os.walk(target_path):
+                if time.monotonic() >= deadline:
+                    raise TimeoutError
+                dirs[:] = [d for d in dirs if d not in CLUTTER_DIRS]
+                for fname in files:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError
+                    search_file(Path(root) / fname)
+                    if total_matches >= max_matches:
+                        break
                 if total_matches >= max_matches:
                     break
-            if total_matches >= max_matches:
-                break
+    except TimeoutError:
+        timed_out = True
 
     if not matched_results:
+        if timed_out:
+            return "Error: Grep timed out before finding a match. Try a simpler pattern or a narrower path."
         extra = f" ({skipped} binary or very large file(s) skipped)" if skipped else ""
         return f"No occurrences of '{clean_pattern}' found in '{path}'{extra}."
 
@@ -221,5 +239,7 @@ def grep_in_files(
         output_lines.append(f"\n*(Results capped at {max_matches} matches)*")
     if skipped:
         output_lines.append(f"\n*({skipped} binary or very large file(s) were not searched)*")
+    if timed_out:
+        output_lines.append("\n*(Grep timed out. These results are partial.)*")
 
     return "\n".join(output_lines)

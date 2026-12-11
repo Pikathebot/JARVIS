@@ -22,6 +22,7 @@ from typing import Any, Optional
 
 from app.agent.tools.memory import remember
 from app.agent.tools.registry import execute_tool
+from app.secret_scrubbing import scrub_data, scrub_text
 
 logger = logging.getLogger("jarvis.agent.memory_capture")
 
@@ -60,6 +61,7 @@ async def capture_memory(
 ) -> Optional[str]:
     """Ask the model to save or skip this message; returns the remember result, or None when it
     skipped or anything failed (a missed memory is not worth an error)."""
+    user_message = scrub_text(user_message)
     system = _SYSTEM + "\n\n" + _scope_note(bool(tool_context.get("project_id")))
     messages = [
         {"role": "system", "content": system},
@@ -81,6 +83,7 @@ async def capture_memory(
     args = (call.get("function") or {}).get("arguments") or {}
     if not isinstance(args, dict):
         return None
+    args = scrub_data(args)
     result = await asyncio.to_thread(execute_tool, "remember", args, tool_context)
     logger.info("Memory capture: %s (%r)", result, args.get("content"))
     return result

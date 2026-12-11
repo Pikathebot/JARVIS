@@ -37,7 +37,7 @@ import eval_io  # noqa: E402  (result files, old and new format)
 
 ROOT = Path(__file__).resolve().parent.parent
 VOTES_PATH = ROOT / "data" / "preference_votes.jsonl"
-PORT = 8010  # 8000-8004 are Jarvis's own
+PORT = 8010  # 18000-18004 are Jarvis's own
 
 
 @dataclass

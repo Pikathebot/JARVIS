@@ -1,6 +1,6 @@
 """Laya sidecar server for voice mode (PLAN 4.9). Runs in the Laya venv, never the backend's.
 
-    tools\\laya-venv\\Scripts\\python.exe scripts\\laya_server.py --model tools\\laya-voice --port 8004
+    tools\\laya-venv\\Scripts\\python.exe scripts\\laya_server.py --model tools\\laya-voice --port 18004
 
 Started and stopped by ``backend/app/voice/laya_sidecar.py``. Loopback only, one request at a
 time (a single model on one GPU gains nothing from concurrency):
@@ -26,7 +26,7 @@ os.environ.setdefault("HF_HUB_OFFLINE", "1")
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
-    ap.add_argument("--port", type=int, default=8004)
+    ap.add_argument("--port", type=int, default=18004)
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--fp16", action="store_true", help="keep the weights in half precision")
     args = ap.parse_args()

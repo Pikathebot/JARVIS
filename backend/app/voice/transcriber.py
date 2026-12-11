@@ -9,9 +9,11 @@ from typing import Any, Optional
 
 import numpy as np
 
+from app.secret_scrubbing import scrub_text
 from app.voice.bark_sidecar import decode_audio, get_bark_sidecar
 
 logger = logging.getLogger("jarvis.voice.transcriber")
+MAX_AUDIO_UPLOAD_BYTES = 8 * 1024 * 1024
 
 
 def _repo_path(path_str: str) -> Path:
@@ -21,8 +23,7 @@ def _repo_path(path_str: str) -> Path:
 
 class AudioTranscriber:
     """
-    Speech-to-Text. Bark 3.0 Pro (``BarkSidecar``) is the main engine; local Whisper is the
-    fallback and answers whenever Bark can't (not installed, failed to start, errored).
+    Speech-to-text with local Whisper. When configured, the Bark sidecar is tried first.
 
     :meth:`use_gpu` moves the engine onto the card -- voice mode does so while the 9B is unloaded
     and there is VRAM for it: Bark on CUDA, or, if that can't start, Whisper's larger GPU model
@@ -97,8 +98,10 @@ class AudioTranscriber:
             from app.config import settings
             from app.voice.laya_sidecar import _gpu_used_mb
 
-            dll_dir = settings.whisper_cuda_dll_dir and _repo_path(settings.whisper_cuda_dll_dir)
-            if dll_dir and dll_dir.is_dir() and hasattr(os, "add_dll_directory"):
+            if not settings.whisper_cuda_dll_dir:
+                return False
+            dll_dir = _repo_path(settings.whisper_cuda_dll_dir)
+            if dll_dir.is_dir() and hasattr(os, "add_dll_directory"):
                 os.add_dll_directory(str(dll_dir))
                 os.environ["PATH"] = str(dll_dir) + os.pathsep + os.environ.get("PATH", "")
             try:
@@ -147,7 +150,7 @@ class AudioTranscriber:
                 samples = decode_audio(audio_data)
                 full_text = get_bark_sidecar().transcribe(samples)
                 cleaned = self._strip_wake_word(full_text)
-                logger.info("Transcribed audio (%d bytes, bark): '%s'", len(audio_data), cleaned or full_text)
+                logger.info("Transcribed audio (%d bytes, bark): '%s'", len(audio_data), scrub_text(cleaned or full_text))
                 return {
                     "text": cleaned or full_text,
                     "raw_text": full_text,
@@ -189,7 +192,7 @@ class AudioTranscriber:
             # Clean wake-word prefixes
             cleaned = self._strip_wake_word(full_text)
 
-            logger.info("Transcribed audio (%d bytes): '%s'", len(audio_data), cleaned or full_text)
+            logger.info("Transcribed audio (%d bytes): '%s'", len(audio_data), scrub_text(cleaned or full_text))
             return {
                 "text": cleaned or full_text,
                 "raw_text": full_text,

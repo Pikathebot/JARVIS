@@ -9,7 +9,7 @@ artifacts only lose the link to the chat they came from.
     python scripts/archive_and_clear_history.py          # dry run: counts, writes nothing
     python scripts/archive_and_clear_history.py --yes    # archive, then clear
 
-Close Jarvis first: the script refuses while the backend is listening on :8000.
+Close Jarvis first: the script refuses while the backend is listening on :18000.
 Standard library only -- it never imports the app (no accounts, no models touched).
 """
 from __future__ import annotations
@@ -32,7 +32,7 @@ CLEARED = ["messages", "episodes", "compaction_events", "attachments", "tool_cal
 UNLINKED = {"memories": "source_session_id", "artifacts": "session_id", "file_versions": "session_id"}
 
 
-def backend_running(port: int = 8000) -> bool:
+def backend_running(port: int = 18000) -> bool:
     with socket.socket() as s:
         s.settimeout(0.5)
         return s.connect_ex(("127.0.0.1", port)) == 0
@@ -53,7 +53,7 @@ def main() -> int:
         print(f"No database at {args.db}")
         return 1
     if args.yes and args.db.resolve() == DEFAULT_DB.resolve() and backend_running():
-        print("Jarvis's backend is running (port 8000). Close Jarvis, then run this again.")
+        print("Jarvis's backend is running (port 18000). Close Jarvis, then run this again.")
         return 1
 
     conn = sqlite3.connect(args.db)

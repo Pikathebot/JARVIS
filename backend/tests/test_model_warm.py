@@ -2,6 +2,7 @@
 the background for the Load model button and the first keystroke or mic tap, and never waits or
 overrides -- Game mode, voice mode and a busy PC hold it."""
 import asyncio
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -16,6 +17,9 @@ class FakeManager:
         self.release = asyncio.Event()
 
     async def health_check(self, timeout=2.0):
+        return self.current_model_kind is not None
+
+    def is_running(self):
         return self.current_model_kind is not None
 
     async def ensure_running(self, model_kind="main"):
@@ -67,6 +71,41 @@ async def test_whatever_is_serving_is_left_alone(warm):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("has_foreground_turn", [False, True])
+async def test_startup_primes_the_freeform_prefix_after_mcp_is_ready(warm, monkeypatch, has_foreground_turn):
+    from app.agent.llamacpp_provider import LlamaCppProvider
+    from app.agent.orchestrator import build_system_prompt
+    from app.agent.tools.registry import tools_for_space
+
+    main, manager = warm
+    provider = MagicMock(spec=LlamaCppProvider)
+    provider.chat = AsyncMock()
+    monkeypatch.setattr(main, "get_model_provider", lambda: provider)
+    monkeypatch.setattr(main.mcp_manager, "get_tool_definitions", lambda: [])
+    monkeypatch.setattr(type(main.governor), "is_inferencing", property(lambda self: has_foreground_turn))
+    mcp_ready = asyncio.Event()
+    mcp = asyncio.create_task(mcp_ready.wait())
+    try:
+        assert await main._request_model_warmup(mcp_ready=mcp) == {"state": "loading"}
+        manager.release.set()
+        await asyncio.sleep(0)
+        assert manager.loads == ["main"]
+        provider.chat.assert_not_awaited()
+        mcp_ready.set()
+        await main._warm_task
+        if has_foreground_turn:
+            provider.chat.assert_not_awaited()
+            return
+        sent = provider.chat.await_args.kwargs
+        assert sent["max_tokens"] == 1 and sent["thinking"] is False
+        assert sent["tools"] == tools_for_space("FREEFORM")
+        assert sent["messages"][0] == {"role": "system", "content": build_system_prompt().strip()}
+    finally:
+        mcp.cancel()
+        await asyncio.gather(mcp, return_exceptions=True)
+
+
+@pytest.mark.asyncio
 async def test_game_mode_holds_the_warm_up(warm, monkeypatch):
     main, manager = warm
     monkeypatch.setattr(main.game_mode, "active", True)
@@ -93,3 +132,23 @@ def test_the_endpoint_answers(warm):
     main, manager = warm
     manager.current_model_kind = "main"
     assert TestClient(main.app).post("/models/warm").json() == {"state": "ready", "model": "main"}
+
+
+def test_desktop_startup_signal_requests_priming_and_respects_opt_out(warm, monkeypatch):
+    main, _ = warm
+    warmup = AsyncMock(return_value={"state": "loading"})
+    mcp_ready = object()
+    monkeypatch.setattr(main, "_request_model_warmup", warmup)
+    monkeypatch.setattr(main.app.state, "startup_mcp_ready", mcp_ready, raising=False)
+    monkeypatch.setattr(main.settings, "llama_warm_on_startup", None)
+    client = TestClient(main.app)
+
+    assert client.post("/models/warm?startup=true").json() == {"state": "loading"}
+    warmup.assert_awaited_once_with(mcp_ready=mcp_ready)
+
+    monkeypatch.setattr(main.settings, "llama_warm_on_startup", False)
+    warmup.reset_mock()
+    assert client.post("/models/warm?startup=true").json()["state"] == "held"
+    warmup.assert_not_awaited()
+    assert client.post("/models/warm").json() == {"state": "loading"}
+    warmup.assert_awaited_once_with(mcp_ready=None)

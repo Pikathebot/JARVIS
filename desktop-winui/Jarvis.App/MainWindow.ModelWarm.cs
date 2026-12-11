@@ -18,6 +18,14 @@ public sealed partial class MainWindow
     /// once the model is up).</summary>
     private static readonly TimeSpan WarmEvery = TimeSpan.FromSeconds(20);
     private DateTime _warmAt = DateTime.MinValue;
+    private bool _startupWarmRequested;
+
+    private void WarmAfterStartupReveal()
+    {
+        if (_startupWarmRequested || !_startupPanelsSettled || !_startupBackendReady) return;
+        _startupWarmRequested = true;
+        _ = WarmModelAsync(startup: true);
+    }
 
     private void WarmModelSoon()
     {
@@ -26,9 +34,9 @@ public sealed partial class MainWindow
         _ = WarmModelAsync();
     }
 
-    private async Task<WarmModelResponse?> WarmModelAsync()
+    private async Task<WarmModelResponse?> WarmModelAsync(bool startup = false)
     {
-        try { return await _api.WarmModelAsync(); }
+        try { return await _api.WarmModelAsync(startup: startup); }
         catch { return null; } // offline: the governor poll says so
     }
 

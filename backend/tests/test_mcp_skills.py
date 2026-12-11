@@ -1,3 +1,4 @@
+import asyncio
 import os
 import sys
 import uuid
@@ -7,6 +8,7 @@ from pathlib import Path
 from app.main import app, skills_loader, mcp_manager
 from app.skills.loader import SkillsLoader, Skill
 from app.mcp.manager import MCPManager
+from app.mcp.client import MCPClient
 
 
 # --- Unit Tests for Skills Loader ---
@@ -64,6 +66,75 @@ def test_skills_hot_reload(tmp_path):
 
 
 # --- Unit Tests for MCP Manager & Stdio Server ---
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", ["reverse", "stale", "disconnect", "error", "cancel"])
+async def test_mcp_matches_tool_results_to_request_ids(tmp_path, scenario):
+    server = tmp_path / "fake_server.py"
+    received = tmp_path / "received.txt"
+    server.write_text("""
+import json
+import sys
+
+def reply(request_id, text):
+    result = {"content": [{"type": "text", "text": text}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": request_id, "result": result}), flush=True)
+
+pending = []
+for line in sys.stdin:
+    request = json.loads(line)
+    if request["method"] == "initialize":
+        reply(request["id"], "ready")
+    elif request["method"] == "tools/call":
+        name = request["params"]["name"]
+        with open(sys.argv[2], "a") as log:
+            print(name, file=log)
+        if sys.argv[1] == "stale":
+            reply(request["id"] - 1, "stale result")
+            reply(request["id"], name)
+        else:
+            pending.append((request["id"], name))
+            if len(pending) == 2:
+                if sys.argv[1] == "disconnect":
+                    break
+                for call in pending if sys.argv[1] == "cancel" else reversed(pending):
+                    if sys.argv[1] == "error" and call[1] == "second":
+                        print(json.dumps({"jsonrpc": "2.0", "id": call[0],
+                                          "error": {"code": -1, "message": "second failed"}}), flush=True)
+                    else:
+                        reply(*call)
+""", encoding="utf-8")
+    client = MCPClient("test", [sys.executable, str(server), scenario, str(received)])
+    try:
+        await asyncio.wait_for(client.connect(), 5)
+        if scenario == "cancel":
+            first = asyncio.create_task(client.call_tool("first", {}))
+            async with asyncio.timeout(3):
+                while not received.exists():
+                    await asyncio.sleep(0.01)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            result = await asyncio.wait_for(client.call_tool("second", {}), 3)
+            assert result.text == "second"
+            return
+        names = ["first"] if scenario == "stale" else ["first", "second"]
+        calls = [client.call_tool(name, {}) for name in names]
+        try:
+            results = await asyncio.wait_for(asyncio.gather(*calls, return_exceptions=True), 3)
+        except asyncio.TimeoutError:
+            observed = received.read_text().splitlines() if received.exists() else []
+            pytest.fail(f"Timed out waiting for replies. Server received {observed}")
+        if scenario == "disconnect":
+            assert all(isinstance(result, RuntimeError) and "closed connection" in str(result) for result in results)
+        elif scenario == "error":
+            assert results[0].text == "first"
+            assert isinstance(results[1], RuntimeError) and "second failed" in str(results[1])
+        else:
+            assert [result.text for result in results] == names
+    finally:
+        await client.disconnect()
+
 
 @pytest.mark.anyio
 async def test_mcp_manager_connection_and_tool_call():

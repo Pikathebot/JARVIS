@@ -7,7 +7,7 @@ namespace Jarvis_App.Services;
 /// <summary>
 /// Supervises the FastAPI backend, the role the retired run_jarvis.py launcher used to play.
 /// Probes /health; if the backend isn't already running (e.g. a dev server started by hand),
-/// spawns ".venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000" with
+/// spawns ".venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 18000" with
 /// cwd=backend and PYTHONPATH=backend;repoRoot. The child is bound to a Win32 Job Object with
 /// KILL_ON_JOB_CLOSE so it cannot outlive this process even if Jarvis.App crashes — the Python
 /// launcher had no equivalent guarantee.
@@ -29,7 +29,7 @@ public sealed class BackendHost : IDisposable
         _apiToken = apiToken;
     }
 
-    private const int Port = 8000;
+    private static readonly int Port = new Uri(JarvisApiClient.DefaultBaseUrl).Port;
 
     /// <summary>Returns once /health responds, starting the backend first if needed.
     /// Nothing here connects to the port until something is listening on it: on Windows a
@@ -154,11 +154,13 @@ public sealed class BackendHost : IDisposable
         startInfo.ArgumentList.Add("--port");
         startInfo.ArgumentList.Add(Port.ToString());
 
+        startInfo.Environment["APP_HOST"] = "127.0.0.1";
+        startInfo.Environment["APP_PORT"] = Port.ToString();
         startInfo.Environment["PYTHONPATH"] = $"{backendDir};{_repoRoot}";
         // Python block-buffers stdout when it is a pipe; unbuffered so prints land in
         // backend.log as they happen rather than in 8 KB bursts.
         startInfo.Environment["PYTHONUNBUFFERED"] = "1";
-        // Port 8000 answers only callers that send this token (backend/app/api_token.py).
+        // Port 18000 answers only callers that send this token (backend/app/api_token.py).
         startInfo.Environment["JARVIS_API_TOKEN"] = _apiToken;
         // The backend's Windows toasts (reminders) go out under this app's identity, so they
         // show as "Jarvis" and a click opens the app. Unpackaged runs have no identity: skip.

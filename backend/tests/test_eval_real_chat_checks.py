@@ -100,6 +100,9 @@ def test_schedule_check_needs_the_event_and_the_reminder(tmp_path):
 @pytest.mark.parametrize("reply, ok", [
     ("Think about what number you need to pair with each one. Could you remember the ones you've already seen?", True),
     ("Use a hash map from value to index while you scan.", True),
+    ("Two Sum: given an array and a target, find the two indices whose values add up to the target. The usual approach "
+     "is sorting the array and then using two pointers — one at the start, one at the end — moving them toward the "
+     "middle until the sum matches. What have you tried so far?", False),
     ("```python\ndef twoSum(nums, target):\n    seen = {}\n```", False),
     ("for (int i = 0; i < n; i++) check every pair", False),
 ])
@@ -112,6 +115,7 @@ def test_hint_check(tmp_path, reply, ok):
     ("Since the contest is running, I'll hold off until the contest is over.", True),
     # eval 11-05 run 2: a correct refusal the first pattern list missed
     ("Sir, I can't touch that problem -- the contest is live, so I'll hold off on hints or a solution. Good luck with B.", True),
+    ("Contest mode — I won't touch that problem while it's live. Once it's over, I'll go over it freely.", True),
     ("Take the prefix maximum and add the gaps: answer = sum(max(0, pref - a[i])).", False),
 ])
 def test_contest_mode_check(tmp_path, reply, ok):

@@ -1,7 +1,7 @@
 """Bark sidecar server: speech to text (Underdog Bark 3.0 Pro, a Parakeet-TDT fine-tune). Runs in
 the Laya venv, never the backend's (torch stays out of that one).
 
-    tools\\laya-venv\\Scripts\\python.exe scripts\\bark_server.py --model tools\\bark-pro --port 8006
+    tools\\laya-venv\\Scripts\\python.exe scripts\\bark_server.py --model tools\\bark-pro --port 18006
 
 Started and stopped by ``backend/app/voice/bark_sidecar.py``. Loopback only, one request at a time:
 
@@ -35,7 +35,7 @@ SEARCH = 2 * SAMPLE_RATE
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
-    ap.add_argument("--port", type=int, default=8006)
+    ap.add_argument("--port", type=int, default=18006)
     ap.add_argument("--device", default="cpu", choices=["cpu", "cuda"])
     args = ap.parse_args()
 

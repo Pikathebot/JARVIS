@@ -79,6 +79,9 @@ def test_audio_transcriber_processing():
 
 def test_gpu_whisper_failure_leaves_the_cpu_model_serving(monkeypatch):
     import faster_whisper
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "whisper_cuda_dll_dir", "tools/llama-cpp")
 
     def boom(name, device="cpu", compute_type="int8"):
         if device == "cuda":
@@ -91,6 +94,21 @@ def test_gpu_whisper_failure_leaves_the_cpu_model_serving(monkeypatch):
     assert t.vram_mb == 0.0
     assert t._get_model() == "cpu-model"
     assert t.use_gpu(False) is True
+
+
+def test_empty_whisper_cuda_dir_skips_loading_the_gpu_model(monkeypatch):
+    import faster_whisper
+    from app.config import settings
+
+    def unexpected_gpu_load(*args, **kwargs):
+        pytest.fail("Whisper GPU loading is disabled")
+
+    monkeypatch.setattr(settings, "stt_engine", "whisper")
+    monkeypatch.setattr(settings, "whisper_cuda_dll_dir", "")
+    monkeypatch.setattr(faster_whisper, "WhisperModel", unexpected_gpu_load)
+    transcriber = AudioTranscriber()
+    assert transcriber.use_gpu(True) is False
+    assert transcriber.vram_mb == 0.0
 
 
 class _FakeBark:
@@ -150,8 +168,10 @@ def test_bark_gpu_reports_vram_and_stops_with_voice_mode(monkeypatch):
 
 def test_gpu_falls_back_to_whisper_gpu_when_bark_cannot_start(monkeypatch):
     import faster_whisper
+    from app.config import settings
 
     t = _bark_transcriber(monkeypatch, _FakeBark(fail=True))
+    monkeypatch.setattr(settings, "whisper_cuda_dll_dir", "tools/llama-cpp")
     monkeypatch.setattr(faster_whisper, "WhisperModel", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no cuda")))
     assert t.use_gpu(True) is False
     assert t.vram_mb == 0.0
@@ -258,6 +278,19 @@ async def test_voice_speak_endpoint():
     assert "running smoothly" in data["spoken_text"]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/voice/transcribe", "/api/voice/listen"])
+async def test_desktop_voice_rejects_oversized_uploads(path, monkeypatch):
+    import app.main as main
+    from app.routers import voice
+
+    monkeypatch.setattr(main, "MAX_AUDIO_UPLOAD_BYTES", 4)
+    monkeypatch.setattr(voice, "MAX_AUDIO_UPLOAD_BYTES", 4)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as client:
+        response = await client.post(path, files={"file": ("sample.wav", b"RIFFx", "audio/wav")})
+    assert response.status_code == 413
+
+
 @pytest.mark.anyio
 async def test_voice_transcribe_endpoint():
     files = {"file": ("test.wav", b"RIFF" + b"\x00" * 50, "audio/wav")}
@@ -272,13 +305,8 @@ async def test_voice_transcribe_endpoint():
 @pytest.mark.anyio
 async def test_chat_with_wake_word_prefix():
     """Verify that a prompt starting with 'Jarvis, ...' executes smoothly and strips wake word."""
-    from unittest.mock import AsyncMock, patch
-    from app.agent.llamacpp_provider import LlamaCppProvider
-    from app.main import run_db_migrations
-
-    # ASGITransport skips startup, so the schema is only there if an earlier test file made it;
-    # run on its own this file hit "no such table: sessions".
-    run_db_migrations()
+    from unittest.mock import AsyncMock
+    from tests.fake_providers import use_model_client
 
     mock_resp = {
         "message": {
@@ -288,8 +316,10 @@ async def test_chat_with_wake_word_prefix():
         },
         "raw": {}
     }
-    with patch.object(LlamaCppProvider, "chat", new_callable=AsyncMock) as mock_chat:
-        mock_chat.return_value = mock_resp
+    class FakeClient:
+        chat = AsyncMock(return_value=mock_resp)
+
+    with use_model_client(FakeClient()):
         payload = {
             "message": "Jarvis, say 'HELLO_VOICE_CONFIRMED'",
             "model": "qwen2.5:0.5b"
@@ -301,3 +331,6 @@ async def test_chat_with_wake_word_prefix():
         data = response.json()
         assert "response" in data
         assert "HELLO_VOICE_CONFIRMED" in data["response"]
+        message = FakeClient.chat.await_args.kwargs["messages"][-1]["content"]
+        assert "say 'HELLO_VOICE_CONFIRMED'" in message
+        assert "Jarvis, say" not in message

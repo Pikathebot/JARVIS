@@ -77,17 +77,7 @@ def test_fetch_url_html_cleaning():
     </html>
     """
 
-    mock_response = MagicMock(spec=httpx.Response)
-    mock_response.status_code = 200
-    mock_response.headers = {"content-type": "text/html; charset=utf-8"}
-    mock_response.text = html_content
-
-    with patch("httpx.Client") as mock_client_cls:
-        mock_client = MagicMock()
-        mock_client.__enter__.return_value = mock_client
-        mock_client.get.return_value = mock_response
-        mock_client_cls.return_value = mock_client
-
+    with _fake_page(html_content):
         res = fetch_url("https://example.com/fastapi")
         assert "Welcome to FastAPI" in res
         assert "FastAPI is a modern, fast web framework" in res
@@ -96,33 +86,22 @@ def test_fetch_url_html_cleaning():
 
 def test_fetch_url_truncation():
     long_text = "A" * 2000
-    mock_response = MagicMock(spec=httpx.Response)
-    mock_response.status_code = 200
-    mock_response.headers = {"content-type": "text/plain"}
-    mock_response.text = long_text
-
-    with patch("httpx.Client") as mock_client_cls:
-        mock_client = MagicMock()
-        mock_client.__enter__.return_value = mock_client
-        mock_client.get.return_value = mock_response
-        mock_client_cls.return_value = mock_client
-
+    with _fake_page(long_text, "text/plain"):
         res = fetch_url("https://example.com/long", max_chars=500)
         assert "[Characters 0-500 of 2,000]" in res and "call fetch_url with offset=500" in res
+    with _fake_page(long_text, "text/plain"):
         rest = fetch_url("https://example.com/long", max_chars=500, offset=1800)
         assert "[Characters 1,800-2,000 of 2,000]" in rest and "offset=" not in rest.split("]", 1)[1]
 
 
 def _fake_page(html, content_type="text/html; charset=utf-8"):
-    response = MagicMock(spec=httpx.Response)
-    response.status_code = 200
-    response.headers = {"content-type": content_type}
-    response.text = html
-    response.content = html.encode() if isinstance(html, str) else html
-    client = MagicMock()
-    client.__enter__.return_value = client
-    client.get.return_value = response
-    return patch("httpx.Client", return_value=client)
+    response = httpx.Response(200, headers={"content-type": content_type}, content=html,
+                              request=httpx.Request("GET", "https://example.org/"))
+    from contextlib import ExitStack
+    stack = ExitStack()
+    stack.enter_context(patch("httpx.Client", return_value=_redirecting_client(response)))
+    stack.enter_context(patch("app.agent.tools.fetch_url._resolves_to_local_network", return_value=False))
+    return stack
 
 
 def test_fetch_url_lists_links_once_at_the_end():
@@ -342,8 +321,23 @@ def test_fetch_url_without_provenance_keeps_the_old_rule():
 def _redirecting_client(*responses):
     client = MagicMock()
     client.__enter__.return_value = client
-    client.get.side_effect = list(responses)
+    client.stream.side_effect = [MagicMock(__enter__=MagicMock(return_value=response))
+                                 for response in responses]
     return client
+
+
+def test_fetch_url_stops_an_oversized_stream_without_content_length():
+    class Body(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b"1234"
+            yield b"5678"
+            pytest.fail("Read beyond the response limit")
+
+    response = httpx.Response(200, stream=Body(), request=httpx.Request("GET", "https://example.org/"))
+    with patch("httpx.Client", return_value=_redirecting_client(response)), \
+         patch("app.agent.tools.fetch_url._resolves_to_local_network", return_value=False), \
+         patch("app.agent.tools.fetch_url.MAX_RESPONSE_BYTES", 6):
+        assert "6-byte download limit" in fetch_url("https://example.org/")
 
 
 def test_fetch_url_refuses_a_redirect_into_localhost():
@@ -359,7 +353,7 @@ def test_fetch_url_refuses_a_public_name_that_resolves_locally():
          patch("app.agent.tools.fetch_url._resolves_to_local_network", return_value=True):
         res = fetch_url("https://sneaky.example/")
     assert res.startswith("Error:") and "local network" in res
-    cls.return_value.get.assert_not_called()
+    cls.return_value.stream.assert_not_called()
 
 
 def test_fetch_url_follows_public_redirects_and_names_the_final_page():

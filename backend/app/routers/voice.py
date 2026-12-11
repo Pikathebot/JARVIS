@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from app.persona import persona_manager
 from app.voice.session import VoiceSessionManager, VoiceState
 from app.voice.synthesizer import AVAILABLE_NEURAL_VOICES, VoiceSynthesizer
-from app.voice.transcriber import AudioTranscriber
+from app.voice.transcriber import MAX_AUDIO_UPLOAD_BYTES, AudioTranscriber
 from app.voice.voice_mode import get_voice_mode
 
 logger = logging.getLogger("jarvis.routers.voice")
@@ -78,11 +78,13 @@ async def listen(
     on; only chunks that carry a wake word (or land inside the follow-up
     window) come back with should_respond set.
     """
-    data = await file.read()
+    data = await file.read(MAX_AUDIO_UPLOAD_BYTES + 1)
     if not data:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Empty audio upload."
         )
+    if len(data) > MAX_AUDIO_UPLOAD_BYTES:
+        raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail="Recording too long.")
 
     fmt = (file.filename or "audio.webm").rsplit(".", 1)[-1].lower()
     # On a worker thread: Bark's first start blocks 8-30 s and would freeze every other request.

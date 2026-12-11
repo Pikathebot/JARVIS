@@ -3,6 +3,7 @@ The "delete probe.txt" regression: a short command landed on the fast slot, the 
 twice, and the model announced a deletion it never performed. These pin the three fixes:
 one system message, guarded tools route to main, and a reasoning-only stop gets one nudge.
 """
+from pathlib import Path
 from typing import Any, AsyncIterator
 from unittest.mock import MagicMock
 
@@ -17,6 +18,7 @@ from app.agent.orchestrator import (
 )
 from app.agent.permissions import ChatMode
 from app.agent.tools.registry import delete_file, read_file, web_search
+from tests.test_projects import project_test_env  # noqa: F401 (fixture)
 
 
 class ScriptedProvider(ModelProvider):
@@ -221,6 +223,7 @@ async def test_reasoning_only_twice_falls_back_to_prose(tmp_path):
     # offers, questions and plain facts are not claims
     ("I'll open it if you want.", False),
     ("Want me to set a reminder? I'll remind you whenever you say.", False),
+    ("Need one on the calendar? Say the id and I'll schedule it with a reminder.", False),
     ("Should I save it?", False),
     ("I'll need the exact file name first.", False),
     ("Python 3.13 was released in October 2024.", False),
@@ -282,6 +285,16 @@ def _text_turn(text):
     ]
 
 
+def test_launch_dispatch_does_not_verify_foreground():
+    launch = {"tool": "launch_app", "status": "success", "result": "Successfully launched 'Apple Music'."}
+    denied_focus = {"tool": "focus_app", "status": "success", "result": "Windows refused to raise the window."}
+    verified_focus = {"tool": "focus_app", "status": "success", "result": "Brought 'Apple Music' to the front."}
+    claim = "Apple Music is now in focus."
+    assert unbacked_claims(claim, [launch]) == ["the app"]
+    assert unbacked_claims(claim, [launch, denied_focus]) == ["the app"]
+    assert unbacked_claims(claim, [launch, verified_focus]) == []
+
+
 @pytest.mark.asyncio
 async def test_a_claimed_action_with_no_tool_call_is_sent_back_once(tmp_path):
     provider = ScriptedProvider([
@@ -304,6 +317,9 @@ async def test_a_claimed_action_with_no_tool_call_is_sent_back_once(tmp_path):
     assert second[-1] == {"role": "user", "content": nudge_unbacked_claim(["the app"], ["read_file", "delete_file"])}
     assert "no tool that could is available" in second[-1]["content"]
     assert "attempted to open Qwen" in second[-2]["content"]
+    visible = "".join(ev["data"]["delta"] for ev in events if ev["event"] == "token")
+    assert visible == "I couldn't verify that the requested action completed."
+    assert events[-1]["data"]["response"] == visible
 
 
 def _read_turn(path):
@@ -312,6 +328,36 @@ def _read_turn(path):
                                               "function": {"name": "read_file", "arguments": {"file_path": path}}}},
         {"event": "done", "raw": {"content": "", "reasoning": "", "tool_calls": None}},
     ]
+
+
+@pytest.mark.asyncio
+async def test_credentials_are_scrubbed_from_prompts_history_and_training_log(project_test_env, monkeypatch):
+    from app.agent import training_log
+
+    client, workspace, store = project_test_env
+    project = client.post("/api/projects", json={"name": "Credential test"}).json()
+    file_key = "ghp_" + "A" * 36
+    pasted_key = "sk-proj-" + "B" * 32
+    echo_key = "hf_" + "C" * 34
+    Path(project["workspace_path"], "credentials.txt").write_text(f"API key: {file_key}", encoding="utf-8")
+    log = workspace / "training.jsonl"
+    monkeypatch.setattr(training_log, "LOG_PATH", log)
+    provider = ScriptedProvider([_read_turn("credentials.txt"), _text_turn(f"Found the file. {echo_key}")])
+    orch = AgentOrchestrator(provider=provider, memory_store=store)
+
+    events = [event async for event in orch.run_stream(
+        f"Read credentials.txt. Reference: {pasted_key}",
+        session_id="scrubbing-test", project_id=project["id"], requested_model="main",
+    )]
+
+    assert len(provider.calls) == 2
+    assert events[-1]["event"] == "done"
+    assert training_log.flag_wrong(events[-1]["data"]["turn_id"])
+    history = repr(store.get_messages("scrubbing-test"))
+    prompts = repr(provider.calls)
+    logged = log.read_text(encoding="utf-8")
+    assert all("[redacted]" in surface for surface in (history, prompts, logged))
+    assert all(key not in surface for key in (pasted_key, file_key, echo_key) for surface in (history, prompts, logged))
 
 
 @pytest.mark.asyncio

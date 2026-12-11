@@ -34,11 +34,13 @@ from typing import Any, Callable, Optional
 import httpx
 
 from app.config import settings
+from app.secret_scrubbing import scrub_data
 from app.voice import command_brain as brain
 
 logger = logging.getLogger("jarvis.voice.mode")
 
 PLAN_LOG = Path(__file__).resolve().parent.parent.parent / "data" / "voice_plans.jsonl"
+VOICE_TOOL_CONTEXT = 16384
 
 _YES = re.compile(r"^\s*(?:yes|yeah|yep|yup|sure|ok(?:ay)?|go ahead|do it|confirm(?:ed)?|please do|go for it)\b", re.I)
 _NO = re.compile(r"^\s*(?:no|nope|nah|don'?t|do not|cancel|stop|never ?mind|forget it)\b", re.I)
@@ -271,38 +273,47 @@ class VoiceModeController:
             if self.enabled:
                 return self.status()
             self.busy, self.error = "enabling", ""
+            runtime = None
             try:
                 from app.agent.runtime_process_manager import get_runtime_process_manager
                 from app.governor.resource_governor import ActivityType
                 from app.main import governor
 
+                runtime = get_runtime_process_manager()
+                runtime.fast_context_floor = VOICE_TOOL_CONTEXT
                 # Laya starts alongside the swap: its ~38 s cold start is Python + torch imports
                 # on the CPU and it only takes VRAM at the end, long after the 9B is gone.
                 # (In series, 2026-10-04: swap 18 s + Laya 38 s + Whisper 6 s = 64 s.)
-                laya_task = asyncio.create_task(asyncio.to_thread(self._laya().ensure_running))
+                laya = self._laya()
+                laya_task = None
+                if laya.available:
+                    laya_task = asyncio.create_task(asyncio.to_thread(laya.ensure_running))
                 # Kokoro loads on first use (not at startup since 2026-11-22); voice mode will speak soon.
                 from app.main import synthesizer
                 if synthesizer.active_backend == "kokoro":
                     asyncio.get_running_loop().run_in_executor(None, synthesizer.kokoro.warm_up)
                 try:
                     async with governor.activity(ActivityType.MODEL_LOADING, label="voice mode: fast"):
-                        ok = await get_runtime_process_manager().switch_model("fast")
+                        ok = await runtime.switch_model("fast")
                 except BaseException:
-                    await asyncio.gather(laya_task, return_exceptions=True)
-                    await asyncio.to_thread(self._laya().stop)  # voice mode stays off: no orphan
+                    if laya_task is not None:
+                        await asyncio.gather(laya_task, return_exceptions=True)
+                        await asyncio.to_thread(laya.stop)  # voice mode stays off: no orphan
                     raise
-                laya_ok = await laya_task
+                laya_ok = await laya_task if laya_task is not None else None
                 if not ok:
                     self.error = "The fast model didn't load."
-                if not laya_ok:
+                if laya_ok is False:
                     self.error = (self.error + " " if self.error else "") + \
                         "Laya didn't start; every command goes to MiniCPM."
                 # Loaded last, into the room the 9B left; failing leaves the CPU model serving.
                 from app.main import transcriber
                 await asyncio.to_thread(transcriber.use_gpu, True)
                 self.enabled = True
-                logger.info("Voice mode on (fast model %s, Laya %s).", "up" if ok else "DOWN", "up" if laya_ok else "DOWN")
+                logger.info("Voice mode on (fast model loaded: %s, Laya loaded: %s).", ok, laya_ok is True)
             finally:
+                if runtime is not None and not self.enabled:
+                    runtime.fast_context_floor = 0
                 self.busy = ""
             return self.status()
 
@@ -316,19 +327,21 @@ class VoiceModeController:
             try:
                 self.enabled = False
                 self._pending.clear()
-                await asyncio.to_thread(self._laya().stop)
                 from app.agent.runtime_process_manager import get_runtime_process_manager
                 from app.governor.resource_governor import ActivityType
                 from app.main import governor, transcriber
 
+                runtime = get_runtime_process_manager()
+                runtime.fast_context_floor = 0
+                await asyncio.to_thread(self._laya().stop)
                 await asyncio.to_thread(transcriber.use_gpu, False)
 
                 if not load_main:
-                    await get_runtime_process_manager().stop()
+                    await runtime.stop()
                     logger.info("Voice mode off; no model loaded (Game mode).")
                     return self.status()
                 async with governor.activity(ActivityType.MODEL_LOADING, label="voice mode off: main"):
-                    await get_runtime_process_manager().switch_model("main")
+                    await runtime.switch_model("main")
                 logger.info("Voice mode off; main model back.")
             finally:
                 self.busy = ""
@@ -365,6 +378,9 @@ class VoiceModeController:
         if status:
             self._log(utterance, None, "status")
             return VoiceOutcome(spoken=status)
+
+        if self._predict is None and not self._laya().available:
+            return VoiceOutcome(route="act", query=utterance)
 
         try:
             plans = await asyncio.to_thread(self._evaluate_all, utterance)
@@ -585,7 +601,7 @@ class VoiceModeController:
             if note:
                 row["note"] = note
             with PLAN_LOG.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+                f.write(json.dumps(scrub_data(row), ensure_ascii=False) + "\n")
         except Exception as e:
             logger.debug("voice plan log failed: %s", e)
 

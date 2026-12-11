@@ -270,6 +270,8 @@ def test_parse_combo():
 class _SlowStarts:
     """Laya and the model swap, faked: the swap only finishes if Laya started meanwhile."""
 
+    available = True
+
     def __init__(self, swap_ok=True, swap_raises=False):
         import threading
 
@@ -306,6 +308,29 @@ def _wire_enable(monkeypatch, fake):
     monkeypatch.setattr(VoiceModeController, "_laya", lambda self: fake)
     monkeypatch.setattr(rpm, "get_runtime_process_manager", lambda: fake)
     monkeypatch.setattr(main_mod.transcriber, "use_gpu", lambda on: True)
+    monkeypatch.setattr(main_mod.synthesizer.kokoro, "warm_up", lambda: None)
+
+
+@pytest.mark.asyncio
+async def test_voice_mode_without_laya_uses_minicpm(monkeypatch):
+    class WithoutLaya(_SlowStarts):
+        available = False
+
+        async def switch_model(self, kind):
+            return kind == "fast"
+
+    fake = WithoutLaya()
+    _wire_enable(monkeypatch, fake)
+    controller = VoiceModeController()
+
+    status = await controller.enable()
+    assert controller.enabled and status["error"] == ""
+    assert fake.fast_context_floor == 16384
+    assert not fake.laya_started.is_set()
+    outcome = await controller.handle("open chrome")
+    assert outcome.route == "act" and outcome.query == "open chrome"
+    await controller.disable()
+    assert fake.fast_context_floor == 0
 
 
 @pytest.mark.asyncio
@@ -326,6 +351,7 @@ async def test_enable_stops_laya_when_the_swap_fails(monkeypatch):
     with pytest.raises(RuntimeError):
         await c.enable()
     assert not c.enabled and fake.stopped and c.busy == ""
+    assert fake.fast_context_floor == 0
 
 
 @pytest.mark.asyncio

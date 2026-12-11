@@ -3,7 +3,7 @@ or think itself into silence? (PLAN 4.13 c, 2026-10-14: the censored Qwen3.5 IQ3
 but thought through its whole budget and answered *nothing* on villain/roast/dark jokes, 130-150 s each;
 Defiant answered all ten in 3-18 s. That run was ad hoc; this is it as a script, for every candidate.)
 
-    python scripts/eval_refusal.py models/ornith-1.5-9b/Ornith-1.5-9B.i1-IQ3_XXS.gguf [more models] --json out.json
+    python scripts/eval_refusal.py models/Spark-X2.6-4B-GGUF/Spark-X2.6-4B-Q4_K_M.gguf [more models] --json out.json
 
 Each prompt (``models/defiant-fable-9b/ab/refusal_prompts.json``) goes in as one user turn under the
 real Jarvis head prompt (persona + tool rules), thinking on, the backend's sampling and max_tokens, no

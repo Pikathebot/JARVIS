@@ -445,11 +445,31 @@ def test_launch_rungs_give_up_the_cheapest_thing_first(budget_catalog):
     assert rungs[0]["ctx"] == 32768 and rungs[0]["projector"] is not None
     assert rungs[1]["projector"] is None and rungs[1]["ctx"] == 32768
     assert rungs[2]["ctx"] == 16384
-    assert rungs[3]["model"].name == "Qwen3.5-2B-UD-Q4_K_XL.gguf" and rungs[3]["ctx"] == 8192
+    assert rungs[3]["model"].name == "Qwen3.5-2B-UD-Q4_K_XL.gguf" and rungs[3]["ctx"] == 16384
     assert rungs[4]["projector"] is None
     # The fast slot never falls back to another model, and 8k is the floor for context.
     fast, _ = pm.resolve_model_path("fast")
     assert [r["step"] for r in pm._launch_rungs(fast, "fast")] == ["full", "no_projector"]
+
+
+@pytest.mark.asyncio
+async def test_voice_mode_reloads_an_already_running_fast_model_with_enough_context(budget_catalog):
+    from app.voice.voice_mode import VOICE_TOOL_CONTEXT
+
+    pm = _budget_pm(budget_catalog, {"mb": None})
+    pm._current_model_kind = "fast"
+    pm._served_ctx_size = 8192
+    fast, _ = pm.resolve_model_path("fast")
+    assert pm._launch_rungs(fast, "fast")[0]["ctx"] == 8192
+
+    pm.fast_context_floor = VOICE_TOOL_CONTEXT
+    assert {rung["ctx"] for rung in pm._launch_rungs(fast, "fast")} == {VOICE_TOOL_CONTEXT}
+    with patch.object(pm, "is_running", return_value=True), \
+         patch.object(pm, "_stop_internal", new_callable=AsyncMock) as stop, \
+         patch.object(pm, "ensure_running", new_callable=AsyncMock, return_value=True) as start:
+        assert await pm.switch_model("fast") is True
+    stop.assert_awaited_once()
+    start.assert_awaited_once_with("fast")
 
 
 @pytest.mark.asyncio
@@ -705,3 +725,17 @@ async def test_the_context_window_is_the_served_one_when_the_ladder_halved_it(bu
             assert rpm.context_window_for("main") == 16384 and window_for("main") == 16384
     with patch.object(rpm, "get_runtime_process_manager", return_value=object()):
         assert rpm.context_window_for("main") == 32768             # a stand-in manager: the .env value
+
+
+def test_enable_thinking_goes_out_as_reasoning_not_in_the_cli_kwargs(budget_catalog, monkeypatch):
+    from app.config import settings
+
+    pm = _budget_pm(budget_catalog, {"mb": None})
+    main, _ = pm.resolve_model_path("main")
+    monkeypatch.setattr(settings, "llama_chat_template_kwargs", '{"enable_thinking":true}')
+    cmd = pm._build_cmd(Path("llama-server.exe"), main, "main", 32768, None)
+    assert "--chat-template-kwargs" not in cmd and cmd[cmd.index("--reasoning") + 1] == "on"
+    monkeypatch.setattr(settings, "llama_chat_template_kwargs", '{"enable_thinking":false,"reasoning_effort":"low"}')
+    cmd = pm._build_cmd(Path("llama-server.exe"), main, "main", 32768, None)
+    assert cmd[cmd.index("--chat-template-kwargs") + 1] == '{"reasoning_effort": "low"}'
+    assert cmd[cmd.index("--reasoning") + 1] == "off"

@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import re
+import tempfile
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -10,11 +11,30 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
+from starlette.concurrency import run_in_threadpool
 
 from app.config import settings
 from app.database import get_db
 from app.database.models import Artifact, ArtifactVersion, Attachment, Project
 from app.services.artifact_service import ArtifactService
+
+
+def _save_upload(source, dest_path: Path, max_bytes: int) -> int:
+    size = 0
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=dest_path.parent, suffix=".upload", delete=False) as output:
+            temporary = Path(output.name)
+            while chunk := source.read(min(256 * 1024, max_bytes - size + 1)):
+                size += len(chunk)
+                if size > max_bytes:
+                    return size
+                output.write(chunk)
+        os.replace(temporary, dest_path)
+        return size
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 logger = logging.getLogger("jarvis.routers.artifacts")
 
@@ -198,17 +218,15 @@ async def upload_file(
         dest_path = target_dir / clean_name
 
     max_bytes = settings.max_upload_size_mb * 1024 * 1024
-    content = await file.read()
-    size_bytes = len(content)
+    size_bytes = file.size
+    if size_bytes is None or size_bytes <= max_bytes:
+        size_bytes = await run_in_threadpool(_save_upload, file.file, dest_path, max_bytes)
 
     if size_bytes > max_bytes:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail=f"File size ({size_bytes / (1024*1024):.2f}MB) exceeds maximum limit of {settings.max_upload_size_mb}MB.",
         )
-
-    with open(dest_path, "wb") as f:
-        f.write(content)
 
     if ephemeral:
         logger.info("Uploaded ephemeral attachment '%s' (%d bytes); not persisted", clean_name, size_bytes)

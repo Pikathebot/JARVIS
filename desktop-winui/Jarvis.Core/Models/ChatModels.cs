@@ -343,6 +343,10 @@ public sealed class ChatRequest
     /// button, PLAN 4.18).</summary>
     [JsonPropertyName("new_topic")]
     public bool NewTopic { get; set; }
+
+    /// <summary>The composer's thinking level for a main-model turn: "off" | "low" | "high";
+    /// null = as the model was launched.</summary>
+    public string? Thinking { get; set; }
 }
 
 public sealed class ChatResponse

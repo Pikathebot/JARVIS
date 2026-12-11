@@ -223,6 +223,83 @@ def test_remote_chat_turn_is_forced_into_the_thread(monkeypatch, devices):
 import asyncio as _asyncio
 
 
+@pytest.fixture
+def remote_thread_loop(monkeypatch):
+    # Each async test has its own event loop, as does each running backend.
+    from app import main
+
+    monkeypatch.setattr(main, "_shared_thread_lock", _asyncio.Lock())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("first_remote", "second_remote"), [
+    pytest.param(True, True, id="phone-then-phone"),
+    pytest.param(True, False, id="phone-then-desktop"),
+    pytest.param(False, True, id="desktop-then-phone"),
+])
+async def test_overlapping_thread_messages_keep_both_replies_in_order(monkeypatch, first_remote, second_remote):
+    from uuid import uuid4
+
+    from app import main
+    from fake_providers import use_model_client
+
+    session = f"phone-overlap-{uuid4().hex}"
+    monkeypatch.setattr(main, "THREAD_SESSION_ID", session)
+    monkeypatch.setattr(main, "REMOTE_KEEPALIVE_SECONDS", 0.05)
+    first_started = _asyncio.Event()
+    second_arrived = _asyncio.Event()
+    release = _asyncio.Event()
+    questions = ["Which color is the sea?", "Which color is grass?"]
+    answers = ["The sea is blue.", "Grass is green."]
+
+    class ObservedLock(_asyncio.Lock):
+        async def acquire(self):
+            if first_started.is_set() and self.locked():
+                second_arrived.set()
+            return await super().acquire()
+
+    monkeypatch.setattr(main, "_shared_thread_lock", ObservedLock())
+
+    class FakeModel:
+        async def chat(self, *, messages, **kwargs):
+            prompt = next(m["content"] for m in reversed(messages) if m["role"] == "user")
+            if questions[0] in prompt:
+                first_started.set()
+                await release.wait()
+                answer = answers[0]
+            else:
+                assert questions[1] in prompt
+                second_arrived.set()
+                answer = answers[1]
+            return {"message": {"role": "assistant", "content": answer}}
+
+    async def send(message, remote):
+        request = Request({"type": "http", "headers": [], "state": {"remote": remote}})
+        response = await main.chat_stream(
+            main.ChatRequest(message=message, session_id=session, chat_mode="FREEFORM"), request)
+        return response.body_iterator
+
+    async def collect(stream):
+        return "".join([chunk async for chunk in stream])
+
+    with use_model_client(FakeModel()):
+        first = _asyncio.create_task(collect(await send(questions[0], first_remote)))
+        try:
+            await _asyncio.wait_for(first_started.wait(), 5)
+            second = _asyncio.create_task(collect(await send(questions[1], second_remote)))
+            # Release only once the second turn is queued or has entered the fake model.
+            await _asyncio.wait_for(second_arrived.wait(), 5)
+        finally:
+            release.set()
+        first_text, second_text = await _asyncio.wait_for(_asyncio.gather(first, second), 5)
+
+    history = [(m["role"], m["content"]) for m in main.memory_store.get_messages(session)]
+    for stream, expected, other in [(first_text, *answers), (second_text, *reversed(answers))]:
+        assert "event: done" in stream and expected in stream and other not in stream
+    assert history == [("user", questions[0]), ("assistant", answers[0]),
+                       ("user", questions[1]), ("assistant", answers[1])]
+
+
 @pytest.mark.asyncio
 async def test_a_phone_turn_finishes_after_its_stream_is_dropped(monkeypatch):
     from app import main
@@ -256,13 +333,46 @@ async def test_a_quiet_turn_sends_keep_alives_and_stop_cancels_it(monkeypatch):
             cancelled.set()
             raise
 
-    relay = main._detached_turn(turn())
+    phone = Request({"type": "http", "state": {"remote_device": {"id": "phone"}}})
+    tablet = Request({"type": "http", "state": {"remote_device": {"id": "tablet"}}})
+    relay = main._detached_turn(turn(), "phone")
     assert await relay.__anext__() == ": keep-alive\n\n"
-    assert (await main.stop_thread_turn()) == {"stopped": True}
+    assert (await main.stop_thread_turn(tablet)) == {"stopped": False}
+    assert (await main.stop_thread_turn(phone)) == {"stopped": True}
     await _asyncio.wait_for(cancelled.wait(), 2)
     await relay.aclose()
-    assert (await main.stop_thread_turn()) == {"stopped": False}
+    assert (await main.stop_thread_turn(phone)) == {"stopped": False}
 
 
 def test_stop_is_reachable_from_the_phone():
     assert remote_route_allowed("POST", "/api/thread/stop")
+
+
+@pytest.mark.asyncio
+async def test_stop_queued_tablet_turn_leaves_phone_running(monkeypatch, remote_thread_loop):
+    from app import main
+
+    monkeypatch.setattr(main, "REMOTE_KEEPALIVE_SECONDS", 0.01)
+    release = _asyncio.Event()
+
+    async def phone_turn():
+        yield "started"
+        await release.wait()
+        yield "finished"
+
+    async def tablet_turn():
+        yield "unexpected tablet reply"
+
+    phone = main._detached_turn(phone_turn(), "phone")
+    tablet = main._detached_turn(tablet_turn(), "tablet")
+    try:
+        assert await anext(phone) == "started"
+        assert await anext(tablet) == ": keep-alive\n\n"
+        request = Request({"type": "http", "state": {"remote_device": {"id": "tablet"}}})
+        assert await main.stop_thread_turn(request) == {"stopped": True}
+        with pytest.raises(StopAsyncIteration):
+            await _asyncio.wait_for(anext(tablet), 1)
+    finally:
+        release.set()
+    assert await _asyncio.wait_for(anext(phone), 1) == "finished"
+    await phone.aclose()

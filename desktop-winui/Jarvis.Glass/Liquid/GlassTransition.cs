@@ -63,6 +63,7 @@ public sealed class GlassTransition
     private Spring _materialSpring = new(0.4, 1.0);
     private double _lastTime = double.NaN;
     private bool _running;
+    private bool _catchUpAfterStall;
     /// <summary>Bumped whenever a run ends, so a tick left over from a run that <see cref="Set"/>
     /// cut short retires instead of stepping alongside the next run's.</summary>
     private int _run;
@@ -108,27 +109,28 @@ public sealed class GlassTransition
     /// <summary>Springs position, opacity and scale to a state. The task completes when every
     /// channel (material included) settles -- or, fading out, as soon as it is invisible, since
     /// where an invisible element still drifts to doesn't matter.</summary>
-    public Task AnimateTo(double x, double y, double opacity, Spring spring, double scale = 1)
+    public Task AnimateTo(double x, double y, double opacity, Spring spring, double scale = 1, bool catchUpAfterStall = false)
     {
         _x.Target = x;
         _y.Target = y;
         _opacity.Target = opacity;
         _scale.Target = scale;
         _spring = spring;
-        return Run();
+        return Run(catchUpAfterStall);
     }
 
     /// <summary>Springs the glass's material (1 = frost, tint and shadow as designed, 0 = clear)
     /// on its own spring, independently of <see cref="AnimateTo"/>.</summary>
-    public Task AnimateMaterial(double material, Spring spring)
+    public Task AnimateMaterial(double material, Spring spring, bool catchUpAfterStall = false)
     {
         _material.Target = material;
         _materialSpring = spring;
-        return Run();
+        return Run(catchUpAfterStall);
     }
 
-    private Task Run()
+    private Task Run(bool catchUpAfterStall)
     {
+        _catchUpAfterStall = catchUpAfterStall;
         _done ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var task = _done.Task;
         if (!_running)
@@ -144,7 +146,10 @@ public sealed class GlassTransition
     private bool Tick(double now)
     {
         // First frame: no dt yet. Apply the start state so the element is where it begins.
-        var dt = double.IsNaN(_lastTime) ? 0 : Math.Clamp(now - _lastTime, 0.001, 0.05);
+        // Startup can miss multiple frames while building the first scene. Catch up along the
+        // same spring in bounded substeps so a dropped frame doesn't stretch the whole reveal.
+        var maxElapsed = _catchUpAfterStall ? 0.25 : 0.05;
+        var dt = double.IsNaN(_lastTime) ? 0 : Math.Clamp(now - _lastTime, 0.001, maxElapsed);
         _lastTime = now;
         if (dt > 0)
         {

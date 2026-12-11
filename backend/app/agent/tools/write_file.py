@@ -1,10 +1,12 @@
 import logging
+import os
 from typing import Optional
 
 from app.agent.tools.doc_readers import kind_of
 from app.agent.tools.doc_writers import (BUILDABLE_EXTENSIONS, BuildError, build_document, picture_count, pictures_named,
                                         workspace_image_loader, write_bytes_atomic)
 from app.agent.tools.file_check import check_written
+from app.agent.tools.file_kinds import is_binary
 from app.agent.tools.file_safety import backup_file, shown
 from app.agent.tools.paths import is_inside, resolve_tool_path
 
@@ -18,9 +20,10 @@ def write_file(
     workspace_path: Optional[str] = None,
     project_id: Optional[str] = None,
     allow_outside: bool = False,
+    append: bool = False,
 ) -> str:
     """
-    Create a file, or replace an existing one, with the given text (in the workspace; replacing a file or writing outside the workspace asks the user first, and the old version is backed up). Fill `reason` with why, in a few words.
+    Create, replace or append to a file. Set `reason` for the approval card.
     A .docx/.xlsx/.pdf/.pptx path is built from Markdown (docx/pdf: ![](x.png) = picture; pptx: '---' = new slide; xlsx: CSV, '--- sheet: Name ---' = sheet).
     Makes missing folders.
 
@@ -42,13 +45,16 @@ def write_file(
     if path.exists() and path.is_dir():
         return f"Error: Cannot write to '{file_path}' because it is a directory."
 
+    if append and (path.suffix.lower() not in (".md", ".txt") or not path.is_file() or is_binary(path)):
+        return "Error: append requires an existing Markdown or text file."
+
     # A document format Jarvis can read but not build (.odt, .rtf, .epub, .xlsm, legacy .doc/.xls/.ppt): writing text
     # there would save plain text under a document name -- a corrupt file reported as a success.
     if kind_of(path) is not None and path.suffix.lower() not in BUILDABLE_EXTENSIONS:
         return (f"Error: Jarvis can't write {path.suffix.lower()} files (the text would be saved as plain text and the file "
                 "would no longer open). Write a .docx, .xlsx, .pdf or .pptx instead, or a .md / .txt / .csv file.")
 
-    if path.exists() and not overwrite:
+    if path.exists() and not overwrite and not append:
         return f"Error: File '{file_path}' already exists and overwrite is set to False."
 
     # Word / Excel / PDF: built from the text first, so a failed build leaves any existing file untouched.
@@ -90,7 +96,16 @@ def write_file(
             return result
 
         content_str = str(content or "")
-        path.write_text(content_str, encoding="utf-8")
+        if append:
+            # The file was already backed up above. Append only the new text so a review does
+            # not have to regenerate the preceding batches or risk replacing them.
+            # Open without O_CREAT so a deleted report cannot turn into a partial new file.
+            with open(path, "a", encoding="utf-8",
+                      opener=lambda name, flags: os.open(name, flags & ~os.O_CREAT)) as stream:
+                if content_str:
+                    stream.write("\n" + content_str)
+        else:
+            path.write_text(content_str, encoding="utf-8")
 
         line_count = len(content_str.splitlines()) if content_str else 0
         char_count = len(content_str)
@@ -100,10 +115,11 @@ def write_file(
             from app.agent.tools.workspace_index import reindex
             reindex(path, project_id)
 
-        result = f"Successfully wrote {char_count} characters ({line_count} lines) to '{file_path}'."
+        verb = "appended" if append else "wrote"
+        result = f"Successfully {verb} {char_count} characters ({line_count} lines) to '{file_path}'."
         if backup:
             result += f" The previous version is saved as '{shown(backup, ws_root)}'."
-        checked = check_written(path, content_str)
+        checked = check_written(path, None if append else content_str)
         return f"{result} {checked}" if checked else result
     except PermissionError as e:
         logger.error("Failed to write file '%s': %s", file_path, e)

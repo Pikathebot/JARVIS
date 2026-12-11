@@ -8,23 +8,24 @@ the first two, in the background right after a reply:
 * **after the topic's first reply** -- a name from the first exchange;
 * **every ``RETITLE_EVERY`` user turns after that** -- a name for the whole topic so far.
 
-The request is the turn's own context (same head, same tools, same history and message) with the
-reply and a naming question appended, so llama-server reuses the cached prefix: about a second of
-new tokens, and the next turn still matches the cache up to this turn's message. One slot serves
-both, so a message sent meanwhile waits for it -- that is the whole cost.
+The request keeps the turn's prompt prefix and appends the answer and a naming question. It shares
+the chat's model slot, so it waits for a quiet window and yields when a chat request arrives.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
 import re
-from typing import Any, Optional
+import time
+from contextlib import asynccontextmanager
+from typing import Any, Callable, Optional
 
 logger = logging.getLogger("jarvis.memory.thread_titles")
 
 RETITLE_EVERY = 4     # user turns between renames of the open topic
 TITLE_MAX_CHARS = 60
 MIN_WORDS_TO_NAME = 4  # what the user has said in the topic before it gets a first name
+TITLE_IDLE_SECONDS = 5.0
 
 TITLE_ASK = (
     "(A note from the app, not the user: don't answer it as a message.) In 3-6 words, name what this "
@@ -32,7 +33,23 @@ TITLE_ASK = (
     "no quotes, no full stop, no tools."
 )
 
-_tasks: set[asyncio.Task] = set()
+_pending: dict[tuple[str, int], asyncio.Task] = {}
+_running: set[asyncio.Task] = set()
+_foreground_turns = 0
+_last_turn_ended = 0.0
+
+
+@asynccontextmanager
+async def foreground_turn():
+    global _foreground_turns, _last_turn_ended
+    _foreground_turns += 1
+    for request in tuple(_running):
+        request.cancel()
+    try:
+        yield
+    finally:
+        _foreground_turns -= 1
+        _last_turn_ended = time.monotonic()
 
 
 def due(store: Any, session_id: str, episode_id: int) -> Optional[int]:
@@ -99,14 +116,48 @@ async def name_topic(provider: Any, model: str, messages: list[dict[str, Any]], 
     return title
 
 
+async def _name_when_idle(provider: Any, model: str, messages: list[dict[str, Any]], answer: str,
+                         tools: Optional[list[Any]], store: Any, session_id: str, episode_id: int,
+                         upto_id: int, can_use_model: Callable[[], bool]) -> None:
+    queued_at = time.monotonic()
+    while True:
+        remaining = TITLE_IDLE_SECONDS - (time.monotonic() - max(queued_at, _last_turn_ended))
+        if _foreground_turns or remaining > 0:
+            await asyncio.sleep(0.25 if _foreground_turns else remaining)
+            continue
+        if not can_use_model() or due(store, session_id, episode_id) is None:
+            return
+        request = asyncio.create_task(name_topic(provider, model, messages, answer, tools, store, session_id,
+                                                 episode_id, upto_id))
+        _running.add(request)
+        try:
+            await request
+            return
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise
+            # The foreground turn canceled the model request. Keep the title queued.
+        finally:
+            _running.discard(request)
+
+
 def schedule(provider: Any, model: str, messages: list[dict[str, Any]], answer: str,
-             tools: Optional[list[Any]], store: Any, session_id: str, episode_id: int) -> bool:
-    """Starts naming in the background when the episode is due a name; True if it started."""
+             tools: Optional[list[Any]], store: Any, session_id: str, episode_id: int, *,
+             can_use_model: Callable[[], bool]) -> bool:
+    """Queue the newest context for naming the open episode after chat goes quiet."""
     upto = due(store, session_id, episode_id)
     if upto is None or not (answer or "").strip():
         return False
-    task = asyncio.create_task(name_topic(provider, model, list(messages), answer, tools, store, session_id,
-                                          episode_id, upto))
-    _tasks.add(task)
-    task.add_done_callback(_tasks.discard)
+    key = (session_id, episode_id)
+    if previous := _pending.get(key):
+        previous.cancel()
+    task = asyncio.create_task(_name_when_idle(provider, model, list(messages), answer, tools, store, session_id,
+                                               episode_id, upto, can_use_model))
+    _pending[key] = task
+
+    def clear_pending(completed: asyncio.Task) -> None:
+        if _pending.get(key) is completed:
+            del _pending[key]
+
+    task.add_done_callback(clear_pending)
     return True

@@ -13,6 +13,7 @@ from app.database.models import Memory
 from app.memory.store import MemoryStore
 from app.rag.embeddings import EmbeddingService
 from app.agent.model_router import ModelRouter, TaskType
+from app.secret_scrubbing import scrub_text
 
 logger = logging.getLogger("jarvis.memory.manager")
 
@@ -187,7 +188,7 @@ class MemoryManager:
             id=mem_id,
             project_id=memory.project_id,
             category=cat_val,
-            content=memory.content.strip(),
+            content=scrub_text(memory.content.strip()),
             source_session_id=memory.source_session_id,
             confidence=memory.confidence,
             pinned=memory.pinned,
@@ -342,8 +343,9 @@ class MemoryManager:
                     if v is not None and hasattr(mem, k):
                         if k == "category" and isinstance(v, MemoryCategory):
                             v = v.value
-                        if k == "content" and v != mem.content:
-                            content_changed = True
+                        if k == "content":
+                            v = scrub_text(v)
+                            content_changed = v != mem.content
                         setattr(mem, k, v)
 
                 mem.updated_at = datetime.utcnow()

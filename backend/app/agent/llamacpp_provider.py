@@ -114,16 +114,19 @@ def _dump_payload(payload: dict[str, Any], stream: bool) -> None:
         logger.debug("Payload dump skipped: %s", exc)
 
 
-def _thinking_override(thinking: Optional[bool]) -> dict[str, Any]:
+def _thinking_override(thinking: Optional[bool | str]) -> dict[str, Any]:
     """
     Per-request reasoning switch. llama-server applies ``chat_template_kwargs`` from the request
     body on top of the launch-time ``--chat-template-kwargs``, so one loaded model can answer a
     quick question directly and reason through a tool turn without a reload: measured on the
     9B, "17*23?" took 19.3 s with thinking (434 tokens) and 0.4 s without (4 tokens), same
-    answer. None means "as launched".
+    answer. None means "as launched". "low"/"high" also set ``reasoning_effort`` (Spark's
+    template reads it; templates without it ignore the key).
     """
     if thinking is None:
         return {}
+    if thinking in ("low", "high"):
+        return {"chat_template_kwargs": {"enable_thinking": True, "reasoning_effort": thinking}}
     return {"chat_template_kwargs": {"enable_thinking": bool(thinking)}}
 
 
@@ -192,14 +195,21 @@ class LlamaCppProvider(ModelProvider):
             "Content-Type": "application/json",
         }
 
-    def _get_sampling_parameters(self, profile: str = "general", custom_temp: Optional[float] = None) -> dict[str, Any]:
+    def _get_sampling_parameters(
+        self, profile: str = "general", custom_temp: Optional[float] = None, model_kind: str = "main"
+    ) -> dict[str, Any]:
         """
         Calibrated sampling parameters for Qwen3.5 per Unsloth guidance.
         - general: temp 0.7, top_p 0.8, top_k 20, min_p 0.0, presence_penalty 1.5
         - coding:  temp 0.6, top_p 0.95, top_k 20, min_p 0.0, presence_penalty 0.0
+        A model named in ``LLAMA_SAMPLING_BY_MODEL`` (file-name substring) gets its maker's values instead.
         """
         prof = (profile or "general").strip().lower()
-        if prof in ("coding", "code", "tool", "tools"):
+        coding = prof in ("coding", "code", "tool", "tools")
+        maker = self._maker_sampling(model_kind, "coding" if coding else "general")
+        if maker is not None:
+            return {**maker, **({} if custom_temp is None else {"temperature": custom_temp})}
+        if coding:
             params = {
                 "temperature": 0.6 if custom_temp is None else custom_temp,
                 "top_p": 0.95,
@@ -216,6 +226,22 @@ class LlamaCppProvider(ModelProvider):
                 "presence_penalty": 1.5,
             }
         return params
+
+    def _maker_sampling(self, model_kind: str, profile: str = "general") -> Optional[dict[str, Any]]:
+        """The maker's sampling for the file serving (or about to serve) ``model_kind``, if listed;
+        an entry split by profile ("coding"/"general") gives the set for ``profile``."""
+        table = settings.llama_sampling_by_model
+        if not table:
+            return None
+        try:
+            path = self.process_manager.served_model or self.process_manager.resolve_model_path(model_kind)[0]
+        except Exception:
+            return None
+        name = path.name if path else ""
+        entry = next((v for k, v in table.items() if k.lower() in name.lower()), None)
+        if entry is not None and any(isinstance(v, dict) for v in entry.values()):
+            entry = entry.get(profile)  # split by profile; a missing one falls back to the Qwen values
+        return None if entry is None else dict(entry)
 
     async def health_check(self) -> bool:
         """Probe GET /v1/models endpoint."""
@@ -362,8 +388,9 @@ class LlamaCppProvider(ModelProvider):
         temperature: Optional[float] = None,
         profile: str = "general",
         timeout: Optional[float] = None,
-        thinking: Optional[bool] = None,
+        thinking: Optional[bool | str] = None,
         tool_choice: Optional[str] = None,
+        max_tokens: Optional[int] = None,
     ) -> dict[str, Any]:
         """
         Send a non-streaming chat completion request to llama-server.
@@ -373,7 +400,7 @@ class LlamaCppProvider(ModelProvider):
         req_timeout = timeout or self.timeout
         url = f"{self.base_url}/v1/chat/completions"
 
-        sampling = self._get_sampling_parameters(profile=profile, custom_temp=temperature)
+        sampling = self._get_sampling_parameters(profile=profile, custom_temp=temperature, model_kind=target_model_kind)
 
         payload: dict[str, Any] = {
             "model": target_model_kind,
@@ -383,11 +410,12 @@ class LlamaCppProvider(ModelProvider):
             **_thinking_override(thinking),
             **_main_slot(),
         }
-        if settings.llama_max_tokens > 0:
+        response_limit = settings.llama_max_tokens if max_tokens is None else max_tokens
+        if response_limit > 0:
             # One reply's thinking + answer. Without a cap a thinking loop ran until the 32k
             # context filled (PLAN 4.8c); a capped round ends reasoning-only and the loop's
             # "answer now" nudge takes it from there.
-            payload["max_tokens"] = settings.llama_max_tokens
+            payload["max_tokens"] = response_limit
 
         if tools:
             formatted_tools = []
@@ -462,7 +490,8 @@ class LlamaCppProvider(ModelProvider):
         temperature: Optional[float] = None,
         profile: str = "general",
         timeout: Optional[float] = None,
-        thinking: Optional[bool] = None,
+        thinking: Optional[bool | str] = None,
+        reasoning_budget: Optional[int] = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """
         Stream chat tokens and tool calls from llama-server.
@@ -477,7 +506,7 @@ class LlamaCppProvider(ModelProvider):
         req_timeout = timeout or self.timeout
         url = f"{self.base_url}/v1/chat/completions"
 
-        sampling = self._get_sampling_parameters(profile=profile, custom_temp=temperature)
+        sampling = self._get_sampling_parameters(profile=profile, custom_temp=temperature, model_kind=target_model_kind)
 
         payload: dict[str, Any] = {
             "model": target_model_kind,
@@ -487,6 +516,8 @@ class LlamaCppProvider(ModelProvider):
             **_thinking_override(thinking),
             **_main_slot(),
         }
+        if reasoning_budget is not None:
+            payload["reasoning_budget_tokens"] = reasoning_budget
         if settings.llama_max_tokens > 0:
             # One reply's thinking + answer. Without a cap a thinking loop ran until the 32k
             # context filled (PLAN 4.8c); a capped round ends reasoning-only and the loop's

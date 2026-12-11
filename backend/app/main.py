@@ -36,7 +36,7 @@ from app.memory.manager import MemoryManager
 from app.skills.loader import SkillsLoader
 from app.mcp.manager import MCPManager
 from app.voice.wake_word import WakeWordDetector
-from app.voice.transcriber import AudioTranscriber
+from app.voice.transcriber import MAX_AUDIO_UPLOAD_BYTES, AudioTranscriber
 from app.voice.synthesizer import VoiceSynthesizer
 from app.agent.tools.audio_playback import is_playing as is_audio_playing, stop_playback as stop_audio_playback
 from app.routers import (
@@ -59,8 +59,9 @@ from app.routers.remote import router as remote_router
 from app.routers.updates import router as updates_router
 from app.routers.backup import router as backup_router
 from app.api_token import ApiTokenMiddleware
-from app.remote import RemoteGateMiddleware, is_remote_request, set_remote_turn
+from app.remote import RemoteGateMiddleware, is_remote_request, remote_device, set_remote_turn
 from app.memory.thread import THREAD_SESSION_ID
+from app.memory.thread_titles import foreground_turn
 from app.thread_live import get_thread_live
 import uuid
 from fastapi.staticfiles import StaticFiles
@@ -507,6 +508,7 @@ async def lifespan(app: FastAPI):
             logger.warning("Error connecting MCP servers: %s", e)
 
     mcp_connect = asyncio.create_task(_connect_mcp())
+    app.state.startup_mcp_ready = mcp_connect
     _background_tasks.add(mcp_connect)
     mcp_connect.add_done_callback(_background_tasks.discard)
 
@@ -596,23 +598,31 @@ async def lifespan(app: FastAPI):
     _background_tasks.add(keeper)
     keeper.add_done_callback(_background_tasks.discard)
 
+    # The packaged desktop requests warm-up after its opening animation.
+    if settings.llama_warm_on_startup is True and not os.getenv("JARVIS_AUMID"):
+        await _request_model_warmup(mcp_ready=mcp_connect)
+
     # Kokoro (~350 MB) is no longer loaded here: it loads on the first spoken reply (~5 s cold vs
     # ~1 s warm), or is warmed when voice mode turns on (voice_mode.enable). 2026-11-22.
 
     logger.info("==================================================================")
     logger.info("  JARVIS Backend is READY and actively listening for requests!")
-    logger.info("  Health endpoint: http://127.0.0.1:8000/health")
-    logger.info("  API Docs:        http://127.0.0.1:8000/docs")
+    logger.info("  Health endpoint: http://%s:%s/health", settings.app_host, settings.app_port)
+    logger.info("  API Docs:        http://%s:%s/docs", settings.app_host, settings.app_port)
     logger.info("==================================================================")
     print("\n" + "="*66, flush=True)
     print("  JARVIS Backend is READY and actively listening for requests!", flush=True)
-    print("  Health endpoint: http://127.0.0.1:8000/health", flush=True)
-    print("  API Docs:        http://127.0.0.1:8000/docs", flush=True)
+    print(f"  Health endpoint: http://{settings.app_host}:{settings.app_port}/health", flush=True)
+    print(f"  API Docs:        http://{settings.app_host}:{settings.app_port}/docs", flush=True)
     print("="*66 + "\n", flush=True)
 
     yield
     
     logger.info("Shutting down Jarvis Assistant backend services...")
+    if _warm_task is not None and not _warm_task.done():
+        _warm_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await _warm_task
     if remote_server is not None:
         remote_server.should_exit = True
     stop_audio_playback()
@@ -767,6 +777,11 @@ class ChatRequest(BaseModel):
         default=False,
         description="The Freeform thread (session 'jarvis-thread', PLAN 4.18): start a new episode with "
                     "this message (the client's New topic button)"
+    )
+    thinking: Optional[Literal["off", "low", "high"]] = Field(
+        default=None,
+        description="The composer's thinking level for a main-model turn: off, low or high effort "
+                    "(unset = as launched; the fast model and voice turns never think)"
     )
 
 
@@ -1164,7 +1179,9 @@ async def voice_list_neural():
 async def voice_transcribe(file: Optional[UploadFile] = File(None)):
     """Transcribe audio upload bytes into text."""
     if file:
-        data = await file.read()
+        data = await file.read(MAX_AUDIO_UPLOAD_BYTES + 1)
+        if len(data) > MAX_AUDIO_UPLOAD_BYTES:
+            raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail="Recording too long.")
         fmt = file.filename.split(".")[-1] if file.filename else "wav"
         res = await asyncio.to_thread(transcriber.transcribe_audio_bytes, data, format=fmt)
         return res
@@ -1229,21 +1246,49 @@ async def load_model_endpoint(req: Optional[LoadModelRequest] = None):
 _warm_task: Optional[asyncio.Task] = None
 
 
-async def _warm_main() -> None:
+async def _warm_main(mcp_ready: Optional[asyncio.Task] = None) -> None:
     try:
+        pm = get_runtime_process_manager()
         async with governor.activity(ActivityType.MODEL_LOADING, label="main"):
-            await get_runtime_process_manager().ensure_running("main")
+            loaded = await pm.ensure_running("main")
+        if not loaded or mcp_ready is None:
+            return
+        await asyncio.shield(mcp_ready)
+        if governor.is_inferencing or not pm.is_running() or pm.current_model_kind != "main":
+            return
+        from app.agent.llamacpp_provider import LlamaCppProvider
+        from app.agent.orchestrator import build_system_prompt
+        from app.agent.tools.registry import tools_for_space
+        from app.secret_scrubbing import scrub_text
+
+        provider = get_model_provider()
+        if isinstance(provider, LlamaCppProvider):
+            # Populate the shared Freeform prefix without creating a conversation or running tools.
+            tools = tools_for_space("FREEFORM") + list(mcp_manager.get_tool_definitions() or [])
+            await provider.chat(
+                model="main", tools=tools, thinking=False, max_tokens=1,
+                messages=[{"role": "system", "content": scrub_text(build_system_prompt().strip())},
+                          {"role": "user", "content": "Ready?"}],
+            )
+            logger.info("Freeform model prompt cache warmed at startup.")
     except Exception as exc:  # the first message will try again, and say why
         logger.info("Model warm-up didn't load: %s", exc)
 
 
 @app.post("/models/warm")
-async def warm_model() -> dict[str, Any]:
+async def warm_model(startup: bool = False) -> dict[str, Any]:
     """Start loading the chat model now, without waiting for it: the clients' Load model button,
     and their first keystroke or mic tap (user, 2026-10-21: "so i wont need to send a message
     everytime to load the model"). Returns at once with ``state``: ``ready`` (something is
     already serving), ``loading``, or ``held`` with a ``reason`` (Game mode, voice mode, or the
     governor saying the PC is busy: a warm-up never waits or overrides, unlike a sent message)."""
+    if startup and settings.llama_warm_on_startup is False:
+        return {"state": "held", "reason": "Startup warm-up is off"}
+    mcp_ready = getattr(app.state, "startup_mcp_ready", None) if startup else None
+    return await _request_model_warmup(mcp_ready=mcp_ready)
+
+
+async def _request_model_warmup(*, mcp_ready: Optional[asyncio.Task] = None) -> dict[str, Any]:
     global _warm_task
     if _warm_task is not None and not _warm_task.done():
         return {"state": "loading"}
@@ -1261,7 +1306,7 @@ async def warm_model() -> dict[str, Any]:
         healthy, reason = await governor.wait_until_healthy(timeout_seconds=0)
         if not healthy:
             return {"state": "held", "reason": reason or "The PC is busy"}
-    _warm_task = asyncio.create_task(_warm_main())
+    _warm_task = asyncio.create_task(_warm_main(mcp_ready))
     return {"state": "loading"}
 
 
@@ -1292,6 +1337,35 @@ def turn_memory_store(request: "ChatRequest"):
     return EphemeralMemoryStore(memory_store) if request.ephemeral else memory_store
 
 
+_shared_thread_lock = asyncio.Lock()
+
+
+def uses_shared_thread(request: ChatRequest) -> bool:
+    return request.session_id == THREAD_SESSION_ID and not request.ephemeral
+
+
+async def _shared_thread_stream(events: Any):
+    # Keep turn_start, persisted messages and turn_end together on every device.
+    async with _shared_thread_lock, contextlib.aclosing(events):
+        async for chunk in events:
+            yield chunk
+
+
+async def _check_chat_load(message: str, request_kind: str) -> None:
+    # Game mode answers in code, including while the governor is paused.
+    if not settings.governor_enabled or game_mode.active or game_mode_command(message):
+        return
+    is_healthy, reason = await governor.wait_until_healthy(
+        timeout_seconds=settings.governor_queue_timeout_seconds
+    )
+    if not is_healthy:
+        logger.warning("Rejecting %s request due to high system load: %s", request_kind, reason)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Resource Governor active: Request paused/rejected due to heavy system load ({reason}). Please retry once resource load subsides.",
+        )
+
+
 @app.post("/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest):
     """
@@ -1299,23 +1373,18 @@ async def chat(request: ChatRequest):
     SQLite Memory, Model Routing (llama.cpp primary default vs Ollama fallback),
     Resource Governor gating, and Safety Permissions.
     """
+    turn_lock = _shared_thread_lock if uses_shared_thread(request) else contextlib.nullcontext()
+    async with foreground_turn(), turn_lock:
+        return await _run_chat(request)
+
+
+async def _run_chat(request: ChatRequest):
     # Check for wake word in message
     detected, wake_word, cleaned_query = wake_detector.detect_in_text(request.message)
     active_message = cleaned_query if detected and cleaned_query else request.message
     project_id = await asyncio.to_thread(resolve_turn_project_id, request)
 
-    # 1. Resource Governor Check (with adaptive queueing wait). Game mode's own messages are
-    # answered in code (the orchestrator), never queued behind the pause it put the governor in.
-    if settings.governor_enabled and not (game_mode.active or game_mode_command(active_message)):
-        is_healthy, reason = await governor.wait_until_healthy(
-            timeout_seconds=settings.governor_queue_timeout_seconds
-        )
-        if not is_healthy:
-            logger.warning("Rejecting chat request due to high system load: %s", reason)
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"Resource Governor active: Request paused/rejected due to heavy system load ({reason}). Please retry once resource load subsides."
-            )
+    await _check_chat_load(active_message, "chat")
 
     # 2. Agent Orchestration with ModelProvider, Memory, Skills, and MCP Tools
     orchestrator = AgentOrchestrator(
@@ -1385,18 +1454,9 @@ async def chat_stream(request: ChatRequest, http_request: Request):
         })
     detected, wake_word, cleaned_query = wake_detector.detect_in_text(request.message)
     active_message = cleaned_query if detected and cleaned_query else request.message
-    project_id = await asyncio.to_thread(resolve_turn_project_id, request)
-
-    if settings.governor_enabled and not (game_mode.active or game_mode_command(active_message)):
-        is_healthy, reason = await governor.wait_until_healthy(
-            timeout_seconds=settings.governor_queue_timeout_seconds
-        )
-        if not is_healthy:
-            logger.warning("Rejecting chat stream request due to high system load: %s", reason)
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"Resource Governor active: Request paused/rejected due to heavy system load ({reason}). Please retry once resource load subsides."
-            )
+    async with foreground_turn():
+        project_id = await asyncio.to_thread(resolve_turn_project_id, request)
+        await _check_chat_load(active_message, "chat stream")
 
     orchestrator = AgentOrchestrator(
         openrouter_client=get_openrouter_client(),
@@ -1409,7 +1469,8 @@ async def chat_stream(request: ChatRequest, http_request: Request):
 
     # A thread turn streams live on every other open device too (app/thread_live.py); the sender
     # names itself in X-Jarvis-Client so it can skip its own turn there.
-    live = (get_thread_live() if request.session_id == THREAD_SESSION_ID and not request.ephemeral else None)
+    shared_thread = uses_shared_thread(request)
+    live = get_thread_live() if shared_thread else None
     turn_id = uuid.uuid4().hex[:12]
     origin = (http_request.headers.get("x-jarvis-client") or "")[:64]
 
@@ -1423,7 +1484,10 @@ async def chat_stream(request: ChatRequest, http_request: Request):
         publish("turn_start", {"message": active_message, "resumed": bool(request.approved_action_ids),
                                "new_topic": request.new_topic, "remote": remote})
         try:
-            async with governor.activity(ActivityType.INFERENCING, label=request.session_id or "chat_turn"):
+            async with (
+                governor.activity(ActivityType.INFERENCING, label=request.session_id or "chat_turn"),
+                foreground_turn(),
+            ):
                 async for event in orchestrator.run_stream(
                     user_message=active_message,
                     session_id=request.session_id,
@@ -1436,6 +1500,7 @@ async def chat_stream(request: ChatRequest, http_request: Request):
                     attachments=request.attachments,
                     voice_route=request.voice_route,
                     new_topic=request.new_topic,
+                    thinking_level=request.thinking,
                 ):
 
                     event_type = event.get("event", "message")
@@ -1455,31 +1520,34 @@ async def chat_stream(request: ChatRequest, http_request: Request):
             publish("turn_end", {})  # also when the sender stopped it (the generator is closed)
 
     if remote:
-        return StreamingResponse(_detached_turn(event_generator()), media_type="text/event-stream")
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+        device_id = (remote_device(http_request) or {}).get("id")
+        return StreamingResponse(_detached_turn(event_generator(), device_id), media_type="text/event-stream")
+    events = event_generator()
+    return StreamingResponse(_shared_thread_stream(events) if shared_thread else events, media_type="text/event-stream")
 
 
 # A phone's turn outlives its connection (PLAN 4.36): iPadOS cut a stream that sat 26 s with nothing
 # sent, and the turn died with it (2026-11-09, mid book review). It runs as a task; the response only
 # relays it, with a keep-alive while it is quiet; Stop is POST /api/thread/stop.
 REMOTE_KEEPALIVE_SECONDS = 10.0
-_remote_turn_task: Optional[asyncio.Task] = None
+_remote_turn_tasks: dict[asyncio.Task, Optional[str]] = {}
 
 
-async def _detached_turn(events: Any):
-    global _remote_turn_task
-    if _remote_turn_task is not None and not _remote_turn_task.done():
-        _remote_turn_task.cancel()  # a new message from the phone replaces a turn still running
+async def _detached_turn(events: Any, device_id: Optional[str] = None):
     queue: asyncio.Queue = asyncio.Queue()
 
     async def run() -> None:
-        try:
-            async for chunk in events:
+        async with contextlib.aclosing(_shared_thread_stream(events)) as stream:
+            async for chunk in stream:
                 queue.put_nowait(chunk)
-        finally:
-            queue.put_nowait(None)
 
-    _remote_turn_task = asyncio.create_task(run())
+    def finished(task: asyncio.Task) -> None:
+        _remote_turn_tasks.pop(task, None)
+        queue.put_nowait(None)  # also wakes the relay if Stop cancelled a queued task
+
+    task = asyncio.create_task(run())
+    _remote_turn_tasks[task] = device_id
+    task.add_done_callback(finished)
     while True:
         try:
             chunk = await asyncio.wait_for(queue.get(), REMOTE_KEEPALIVE_SECONDS)
@@ -1492,13 +1560,14 @@ async def _detached_turn(events: Any):
 
 
 @app.post("/api/thread/stop")
-async def stop_thread_turn() -> dict[str, Any]:
+async def stop_thread_turn(request: Request) -> dict[str, Any]:
     """The phone's Stop button: its turn no longer ends when its connection does."""
-    task = _remote_turn_task
-    stopped = task is not None and not task.done()
-    if stopped:
-        task.cancel()
-    return {"stopped": stopped}
+    device_id = (remote_device(request) or {}).get("id")
+    for task, owner in reversed(_remote_turn_tasks.items()):
+        if owner == device_id and not task.done() and not task.cancelling():
+            task.cancel()
+            return {"stopped": True}
+    return {"stopped": False}
 
 
 if __name__ == "__main__":

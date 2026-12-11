@@ -339,6 +339,52 @@ def test_a_reply_that_is_not_a_name_is_dropped():
 
 
 @pytest.mark.asyncio
+async def test_title_waits_for_chat_and_resumes_after_a_new_turn_interrupts_it(store, monkeypatch):
+    import asyncio
+
+    from app.memory import thread_titles as tt
+
+    monkeypatch.setattr(tt, "TITLE_IDLE_SECONDS", 0.01)
+    episode = ThreadEpisodes(store).context(THREAD_SESSION_ID).episode
+    _say(store, "what does a gpu do", "It accelerates parallel work.")
+    started = asyncio.Event()
+    interrupted = asyncio.Event()
+
+    class InterruptedNamer(_Namer):
+        async def chat(self, messages, **kwargs):
+            result = await super().chat(messages, **kwargs)
+            if len(self.calls) == 1:
+                started.set()
+                try:
+                    await asyncio.Future()
+                finally:
+                    interrupted.set()
+            return result
+
+    provider = InterruptedNamer("Graphics processors")
+    key = (THREAD_SESSION_ID, episode["id"])
+    try:
+        async with tt.foreground_turn():
+            assert tt.schedule(provider, "main", [], "It accelerates parallel work.", None, store, *key,
+                               can_use_model=lambda: True)
+            task = tt._pending[key]
+            await asyncio.sleep(0.02)
+            assert not provider.calls
+
+        await asyncio.wait_for(started.wait(), 2)
+        async with tt.foreground_turn():
+            await asyncio.wait_for(interrupted.wait(), 2)
+            assert len(provider.calls) == 1
+        await asyncio.wait_for(task, 2)
+        assert len(provider.calls) == 2
+        assert store.list_episodes(THREAD_SESSION_ID)[0]["title"] == "Graphics processors"
+    finally:
+        if pending := tt._pending.get(key):
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+
+
+@pytest.mark.asyncio
 async def test_a_closed_topic_keeps_its_record_title(store):
     from app.memory import thread_titles as tt
     eps = ThreadEpisodes(store)

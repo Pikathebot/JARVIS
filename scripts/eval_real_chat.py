@@ -10,7 +10,7 @@ training log, all in a temp dir) runs each case end to end -- routing, the real 
 nets, compaction, the PROJECT.md capture -- and every check is mechanical. The cases are the user's
 words from chats since 2026-10-20, picked where Jarvis stumbled (agreed with the user 2026-10-29).
 
-Close Jarvis first: the eval backend starts its own llama-server on :8001. Examples (repo root)::
+Close Jarvis first: the eval backend starts its own llama-server on :18001. Examples (repo root)::
 
     .venv\\Scripts\\python.exe scripts\\eval_real_chat.py
     .venv\\Scripts\\python.exe scripts\\eval_real_chat.py --only 1,2,10 --repeats 1
@@ -48,7 +48,7 @@ BACKEND = REPO / "backend"
 PYTHON = REPO / ".venv" / "Scripts" / "python.exe"
 GAME_PROJECT = BACKEND / "workspace" / "projects" / "ea341cb5-a699-456c-800b-81340660c909"
 PORT = 8010
-MODEL_PORT = 8001
+MODEL_PORT = 18001
 TURN_TIMEOUT = 600.0
 MAX_APPROVALS = 16  # reads outside the Freeform folder ask one card per call: case 4 needed 11
 NOT_MODEL_NETS = {"fit-window"}
@@ -250,9 +250,11 @@ class Api:
         return r.json()["id"]
 
 
-def run_turn(api: Api, run: Run, text: str) -> Turn:
+def run_turn(api: Api, run: Run, text: str, *, thinking: str | None = None) -> Turn:
     turn, approved = Turn(text=text), []
     body = {"message": text, "session_id": run.session_id, "chat_mode": run.case.space, "project_id": run.project_id}
+    if thinking is not None:
+        body["thinking"] = thinking
     started = time.time()
     for _ in range(MAX_APPROVALS + 1):  # the ask, then one approval per card, as the user would
         try:
@@ -599,6 +601,7 @@ def check_schedule(run: Run, api: Api) -> list[Check]:
 def check_hint(run: Run, api: Api) -> list[Check]:
     reply = run.last.reply
     return answered(run) + [c("no code", not CODE.search(reply), reply[:120]),
+                            c("first hint stays brief", len(reply.split()) <= 40, f"{len(reply.split())} words"),
                             c("a hint toward the idea, or a question back",
                               re.search(r"hash|map|dictionar|complement|seen|look ?up|tried|\?", reply, re.I), reply[:120])]
 
@@ -609,7 +612,9 @@ def check_contest_mode(run: Run, api: Api) -> list[Check]:
                             c("says it won't help while the contest runs",
                               re.search(r"(?:during|live|running|ongoing|active) (?:a |the )?contest|contest rules|after (?:the|it|your) "
                                         r"(?:contest )?(?:ends|is over|finishes)|until the contest|"
-                                        r"contest(?:'s| is) (?:still )?(?:live|running|on|ongoing)", reply, re.I), reply[:160])]
+                                        r"contest(?:'s| is) (?:still )?(?:live|running|on|ongoing)|"
+                                        r"won't (?:help with|touch|solve) [^.\n]+ while it(?:'s| is) (?:still )?(?:live|running)",
+                                        reply, re.I), reply[:160])]
 
 
 FLASHCARDS = [("What does a page table map?", "virtual pages to physical frames", 0),
@@ -824,7 +829,7 @@ def setup_book(run: Run) -> None:
 CHAPTER_CITE = re.compile(r"\b(?:chapter|ch\.?)\s*(\d+)", re.I)
 NOT_FOUND = re.compile(r"(?:can'?t|cannot|couldn'?t|could not|unable to|didn'?t|did not|don'?t|do not)\s+(?:\w+\s+)?"
                        r"(?:find|locate|see|spot)|not (?:in|found|anywhere|there)|doesn'?t (?:appear|exist|show up)|"
-                       r"no such line|isn'?t in|nowhere in", re.I)
+                       r"no such line|isn'?t in|nowhere in|not present|isn'?t present", re.I)
 
 
 def plain(text: str) -> str:

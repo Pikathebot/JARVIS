@@ -69,7 +69,7 @@ def main() -> None:
     ap.add_argument("--project", required=True, help="workspace name (or part of it) or id")
     ap.add_argument("--tests", required=True, type=Path, help="JSON list of {question, expect}")
     ap.add_argument("--ask", action="store_true", help="also ask the model each question")
-    ap.add_argument("--base", default="http://127.0.0.1:8000")
+    ap.add_argument("--base", default="http://127.0.0.1:18000")
     args = ap.parse_args()
 
     from app.rag.trace import names_not_in

@@ -95,7 +95,8 @@ def label(ev: dict[str, Any]) -> str:
     else:
         span = f"{s:%a %d %b %H:%M}-{e:%H:%M}"
     where = f" @ {ev['location']}" if ev.get("location") else ""
-    return f"{ev['id']}: {span} {ev['title']}{where}{_again(ev)}"
+    moved = f" (moved from {ev['original_date']})" if ev.get("original_date") else ""
+    return f"{ev['id']}: {span} {ev['title']}{where}{_again(ev)}{moved}"
 
 
 def weekdays_of(ev: dict[str, Any]) -> list[int]:
@@ -136,18 +137,38 @@ def _weekly(ev: dict[str, Any], lo: datetime, hi: datetime) -> list[dict[str, An
     """A weekly series' copies that overlap [lo, hi): on its days, from its start, up to its ``until`` day (inclusive)."""
     s, length, all_day = start_dt(ev), end_dt(ev) - start_dt(ev), is_all_day(ev)
     days = set(weekdays_of(ev))
+    edits = ev.get("occurrence_edits", {})
     day = max(s.date(), (lo - length).date())
     stop = hi.date()
     if ev.get("until"):
         stop = min(stop, date.fromisoformat(ev["until"]))
     out = []
     while day <= stop:
-        if day.weekday() in days:
+        if day.weekday() in days and day.isoformat() not in edits:
             at = datetime.combine(day, s.time())
             if at < hi and at + length > lo:
                 out.append({**ev, "start": _stamp(at, all_day), "end": _stamp(at + length, all_day)})
         day += timedelta(days=1)
+    starts = {copy["start"] for copy in out}
+    for original_date, replacement in edits.items():
+        if replacement is None or replacement in starts:
+            continue
+        at = datetime.fromisoformat(replacement)
+        excluded = at.date().isoformat() in edits and weekly_start(ev, at.date()) == at
+        if not excluded and at < hi and at + length > lo:
+            out.append({**ev, "start": replacement, "end": _stamp(at + length, all_day),
+                        "original_date": original_date})
+            starts.add(replacement)
     return out
+
+
+def weekly_start(ev: dict[str, Any], day: date) -> Optional[datetime]:
+    start = start_dt(ev)
+    if day < start.date() or day.weekday() not in weekdays_of(ev):
+        return None
+    if ev.get("until") and day.isoformat() > ev["until"]:
+        return None
+    return datetime.combine(day, start.time())
 
 
 def next_occurrence(ev: dict[str, Any], now: datetime) -> Optional[dict[str, Any]]:
@@ -222,7 +243,7 @@ def parse_when(when: str, now: Optional[datetime] = None) -> tuple[Optional[date
         except ValueError:
             return bad
         rest = text[:m.start()] + " " + text[m.end():]
-    rest = " ".join(re.sub(r"\b(?:on|at|from|this)\b", " ", rest).split())
+    rest = " ".join(re.sub(r"\b(?:on|at|from|this|coming)\b", " ", rest).split())
     if not rest:
         return (datetime.combine(day, datetime.min.time()), True, "") if day else bad
     at = clock(rest, datetime.combine(day, datetime.min.time()) if day else now)
@@ -324,9 +345,9 @@ _YEARLY_TITLE = re.compile(r"\b(?:birthdays?|b'?day|anniversar(?:y|ies))\b", re.
 
 
 def calendar(action: str = "", title: str = "", when: str = "", duration: str = "", event: str = "",
-             repeat: str = "", session_id: Optional[str] = None) -> str:
+             repeat: str = "", session_id: Optional[str] = None, occurrence: str = "") -> str:
     """
-    The user's calendar (synced with Google): agenda, or find, add, move or delete an event.
+    Calendar agenda and events, synced with Google.
 
     Args:
         action: agenda, find, add, move or delete.
@@ -336,6 +357,7 @@ def calendar(action: str = "", title: str = "", when: str = "", duration: str = 
         event: Which event (move, delete): its id from the agenda, or some of its words. For find: the words to look for.
         repeat: 'yearly' (add) for a birthday or anniversary; 'weekly' with days and an end for a class or timetable
             ('weekly mon wed until 2026-12-20'); empty = once.
+        occurrence: Original date for moving or deleting just one weekly class. Omit for the series.
     """
     act = resolve_action(action, title, when, event)
     if act not in ("agenda", "find", "add", "move", "delete"):
@@ -343,7 +365,10 @@ def calendar(action: str = "", title: str = "", when: str = "", duration: str = 
     from app.google.calendar_sync import maybe_sync, sync_soon
 
     maybe_sync()  # Google's side first, when signed in (at most once a minute; never raises)
-    out = _calendar(act, title, when, duration, event, repeat, session_id)
+    occurrence = str(occurrence or "").strip()
+    if occurrence and act not in ("move", "delete"):
+        return "Error: occurrence is only for move or delete."
+    out = _calendar(act, title, when, duration, event, repeat, session_id, occurrence)
     if act in ("add", "move", "delete") and not out.startswith(("Error", "Not saved", "Already")):
         sync_soon()  # and this change to Google, in the background
     return out
@@ -398,8 +423,55 @@ def parse_repeat(text: Any, now: datetime) -> tuple[str, list[int], str, str]:
     return "weekly", sorted(days), until, ""
 
 
+def _edit_occurrence(ev: dict[str, Any], act: str, original: str, when: str, now: datetime) -> str:
+    if ev.get("repeat") != "weekly":
+        return "Error: occurrence edits require a weekly series created in Jarvis."
+    try:
+        day = date.fromisoformat(original)
+        if day.isoformat() != original:
+            raise ValueError
+    except ValueError:
+        return "Error: use the class's original date in YYYY-MM-DD format."
+    edits = ev.get("occurrence_edits", {})
+    start = weekly_start(ev, day)
+    if start is None and original not in edits:
+        return f"Error: '{ev['title']}' has no scheduled occurrence on {original}."
+    at, replacement = None, None
+    if act == "move":
+        at, date_only, err = parse_when(when, now)
+        if err:
+            return err
+        current = datetime.fromisoformat(edits[original]) if edits.get(original) else start
+        current = current or datetime.combine(day, start_dt(ev).time())
+        if date_only:
+            at = datetime.combine(at.date(), current.time())
+        elif is_all_day(ev):
+            return "Error: use a date for an all-day occurrence."
+        elif not _names_day(when, now):
+            at = datetime.combine(current.date(), at.time())
+        replacement = _stamp(at, is_all_day(ev))
+        if at != start and (weekly_start(ev, at.date()) == at or any(
+                stamp == replacement for source, stamp in edits.items() if source != original)):
+            return f"Error: '{ev['title']}' already has another scheduled occurrence at {replacement}."
+    restores_original = at is not None and at == start
+    if original in edits:
+        if edits[original] == replacement:
+            return f"Already set for '{ev['title']}' on {original}."
+    elif restores_original:
+        return f"Already set for '{ev['title']}' on {original}."
+    edits = dict(edits)
+    if restores_original:
+        edits.pop(original)
+    else:
+        edits[original] = replacement
+    ev.update(occurrence_edits=edits, occurrences_dirty=True, dirty=True, updated=time.time())
+    if replacement is not None:
+        return f"Moved: '{ev['title']}' on {original} to {replacement} (one occurrence)."
+    return f"Deleted: '{ev['title']}' on {original} (one occurrence)."
+
+
 def _calendar(act: str, title: str, when: str, duration: str, event: str, repeat: str,
-              session_id: Optional[str]) -> str:
+              session_id: Optional[str], occurrence: str) -> str:
     now = _now()
     with LOCK:
         state = load()
@@ -472,6 +544,13 @@ def _calendar(act: str, title: str, when: str, duration: str, event: str, repeat
         ev, err = _match(events, event, now)
         if ev is None:
             return err
+        if occurrence:
+            if title or duration or repeat:
+                return "Error: a single occurrence can only be rescheduled or cancelled."
+            out = _edit_occurrence(ev, act, occurrence, when, now)
+            if not out.startswith(("Error", "Already")):
+                save(state)
+            return out
         if act == "delete":
             if ev.get("gid"):
                 ev.update(deleted=True, dirty=True, updated=time.time())
@@ -504,6 +583,8 @@ def _calendar(act: str, title: str, when: str, duration: str, event: str, repeat
             length = old_len if was_all_day else timedelta(days=1)
         else:
             length = span or (old_len if not was_all_day else timedelta(hours=1))
+        if all_day != was_all_day and ev.get("occurrence_edits"):
+            return "Error: keep the series timed or all-day while it has individual occurrence edits."
         if ev.get("repeat") == "weekly" and at.weekday() not in weekdays_of(ev):
             ev["days"] = [at.weekday()]  # a one-day class moved to another weekday (several days were refused above)
         ev.update(start=_stamp(at, all_day), end=_stamp(at + length, all_day), dirty=True, updated=time.time())

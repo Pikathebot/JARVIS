@@ -26,6 +26,8 @@ public sealed class StreamChatOptions
     public string? VoiceRoute { get; init; }
     /// <summary>The Freeform thread: this message opens a new episode (New topic).</summary>
     public bool NewTopic { get; init; }
+    /// <summary>"off" | "low" | "high" from the composer; null = as launched.</summary>
+    public string? Thinking { get; init; }
 
     public string? SystemPrompt { get; init; }
     public List<string>? ApprovedActionIds { get; init; }
@@ -121,6 +123,7 @@ public sealed class ChatStreamClient
             Ephemeral = options.Ephemeral,
             VoiceRoute = options.VoiceRoute,
             NewTopic = options.NewTopic,
+            Thinking = options.Thinking,
         };
 
         using var request = new HttpRequestMessage(HttpMethod.Post, "/chat/stream")

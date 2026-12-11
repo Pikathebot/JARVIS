@@ -120,7 +120,12 @@ public sealed partial class MainWindow : Window
             {
                 DispatcherQueue.TryEnqueue(UpdateContextLine);
             }
+            else if (args.PropertyName == nameof(ChatViewModel.ThinkingLevel))
+            {
+                DispatcherQueue.TryEnqueue(UpdateThinkingButton);
+            }
         };
+        UpdateThinkingButton();
 
         AwarenessTrayHost.Content = new Views.AwarenessTray(AwarenessViewModel);
 
@@ -1308,6 +1313,27 @@ public sealed partial class MainWindow : Window
         var armed = ChatViewModel.NewTopicPending;
         NewTopicButton.Background = armed ? Themes.JarvisTheme.Brush("FillSecondary") : new Microsoft.UI.Xaml.Media.SolidColorBrush(Colors.Transparent);
         ToolTipService.SetToolTip(NewTopicButton, armed ? "Cancel the new topic" : "Start a new topic with your next message");
+    }
+
+    private void ThinkingLevel_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is RadioMenuFlyoutItem { Tag: string level })
+            ChatViewModel.SetThinkingLevel(level);
+    }
+
+    private void UpdateThinkingButton()
+    {
+        var selected = ChatViewModel.ThinkingLevel switch
+        {
+            "off" => ThinkingOffItem,
+            "low" => ThinkingLowItem,
+            _ => ThinkingHighItem,
+        };
+        selected.IsChecked = true;
+        ThinkingLabel.Text = selected.Text;
+        var description = $"Thinking effort · {selected.Text}";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ThinkingButton, description);
+        ToolTipService.SetToolTip(ThinkingButton, description);
     }
 
     private async void MicButton_Click(object sender, RoutedEventArgs e)

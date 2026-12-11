@@ -95,5 +95,8 @@ public class DtoRoundTripTests
         Assert.Contains("\"chat_mode\":\"WORKSPACE\"", json);
         Assert.Contains("\"approved_action_ids\":[\"act_1\"]", json);
         Assert.DoesNotContain("null", json); // unset optionals are left out, not sent as null
+        Assert.DoesNotContain("thinking", json);
+        Assert.Contains("\"thinking\":\"low\"",
+            JsonSerializer.Serialize(new ChatRequest { Message = "hi", Thinking = "low" }, JarvisJson.Options));
     }
 }

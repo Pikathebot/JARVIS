@@ -1,6 +1,6 @@
 """Authentication for the desktop port (PLAN 4.29 A1).
 
-Port 8000 used to answer any local process. The desktop app's ``BackendHost`` now makes a random
+The desktop port used to answer any local process. The desktop app's ``BackendHost`` now makes a random
 token per launch, hands it to uvicorn in ``JARVIS_API_TOKEN`` and sends it on every request in
 ``X-Jarvis-Token``; this middleware refuses what lacks it, and what a web page sent from another
 origin. With no token configured (tests, a hand-started dev server) the token is not asked for,
@@ -19,7 +19,7 @@ LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 
 
 def _host_name(host: str) -> str:
-    """`127.0.0.1:8000` -> `127.0.0.1`; `[::1]:8000` -> `[::1]`."""
+    """`127.0.0.1:18000` -> `127.0.0.1`; `[::1]:18000` -> `[::1]`."""
     host = host.strip().lower()
     if host.startswith("["):
         return host.split("]", 1)[0] + "]"

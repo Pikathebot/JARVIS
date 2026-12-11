@@ -24,17 +24,12 @@ triggers:
 tools:
   - read_file
   - write_file
-  - patch_file
-rounds: 9
+rounds: 17
 ---
 
 ## Long document review
-A long review does not fit in one think: findings written only in your thinking are lost when thinking is cut off. Put every finding in the report file, half the document at a time. A tool result is cut at 12,000 characters (the middle is dropped), so read in halves: read, write, read, write.
-1. Read the first half with `read_file` (`start_line` 1, `end_line` 220; a PDF of more than 440 lines: take half its line count, given in the result's header).
-2. Create the report with `write_file`: a title, the table header (the user's columns if they gave a format, else `| Line | Problem | Fix | Chapter | Page |`), the first half's rows, and a last line `<!-- more -->`.
-3. Read the second half with `read_file` (from the next line to the end).
-4. Add its rows with `patch_file`: `search_block` = `<!-- more -->`, `replacement_block` = the new rows followed by `<!-- more -->` on its own line.
-5. One call holds at most 30 rows: a reply is cut off past that and the call is lost. A half with more findings goes in two calls (`write_file` then `patch_file`, or two `patch_file`).
-6. Think briefly, only about the half in hand: note an issue, write its row in the call, move on. Never list the whole document's findings in your thinking, and never start over from page 1.
-7. Quote the exact line from the document for each row; give the chapter and page from the `--- page N ---` markers.
-8. Put any overall notes (repeated habits, tone, a kind word for a first-time writer if it fits) in the last call's rows. Then tell the user the file path and the top 3 to 5 issues in a few lines. If a call failed, say which pages are missing; never say the report is complete unless every write succeeded.
+Start each requested review at line 1, including a repeat review. Use this turn's requested output path.
+1. Read source lines 1–80 with `read_file`. Use the actual start, end and total from the result header. If the result was cut or the batch has too many findings for one write, retry from the same start with a smaller range.
+2. Create a Markdown report with `write_file`, `overwrite=false`, a title, and the requested columns (default `| Line | Problem | Fix | Chapter | Page |`). Copy the exact source line number before `|` into the Line column and leave that prefix out of quotes. Cite the page or chapter when visible. End with a line such as `<!-- reviewed lines 1-80 -->` using the actual range, even when there are no findings.
+3. Read the next batch from the line after the saved range. Append only its new section and checkpoint with `write_file` (`append=true`). Use the same source and report paths throughout the turn.
+4. Think briefly about the current batch and put findings directly in the write. After the last batch, give the report path and the main issues. If progress is incomplete, use the verified saved range to tell the user where to resume.

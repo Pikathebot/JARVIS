@@ -1,7 +1,9 @@
 using Jarvis_App.ViewModels;
 using Jarvis_Glass;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 
 namespace Jarvis_App;
@@ -43,6 +45,7 @@ public sealed partial class MainWindow
     private static readonly TimeSpan PanelStagger = TimeSpan.FromMilliseconds(60);
     /// <summary>How long a panel is clear glass before its frost and tint come in.</summary>
     private static readonly TimeSpan CondenseLag = TimeSpan.FromMilliseconds(120);
+    private static readonly TimeSpan StartupChatFadeDuration = TimeSpan.FromMilliseconds(180);
     /// <summary>DIPs a page slides on a space switch: a nudge toward where the space lives on the
     /// switch (Freeform left, Workspace right), not a full-width carousel.</summary>
     private const double PageShift = 36;
@@ -67,18 +70,24 @@ public sealed partial class MainWindow
     //
     // Materialise + staged assemble. The card arrives as clear glass (a lens over the wallpaper,
     // no frost or tint) and condenses; a line fills on real steps while the backend boots; then
-    // the card swells and evaporates while the panels materialise in reading order -- each one
-    // clear glass rising into place, frosting a beat later.
+    // the card swells and evaporates while the small panels materialise in reading order.
+    // The chat glass appears fully formed so only its XAML content needs to fade in.
 
     private readonly long _launchedAt = System.Diagnostics.Stopwatch.GetTimestamp();
     private Storyboard? _startupBreathing;
+    private Storyboard? _startupChatFade;
     private bool _revealed;
+    private bool _startupPanelsSettled;
+    private bool _startupBackendReady;
+    private long _lastStartupFrame;
+    private double _longestStartupFrameMs;
+    private int _startupFrames;
     /// <summary>The session-list fetch the first ActiveProjectChanged started; the reveal waits
     /// for it so the sidebar doesn't fill in after the panels have landed.</summary>
     private Task? _sessionsRefresh;
 
     /// <summary>The panels in the order they materialise.</summary>
-    private UIElement[] StartupPanels => new UIElement[] { SidebarSlab, SidebarCapsule, StatusCapsule, ToolsCapsule, MessagesSlab };
+    private UIElement[] StartupPanels => new UIElement[] { SidebarSlab, SidebarCapsule, StatusCapsule, ToolsCapsule };
 
     /// <summary>Called from the constructor, before anything has published glass: the panels
     /// start invisible, clear and lowered, and the startup card arrives in their place.</summary>
@@ -90,6 +99,9 @@ public sealed partial class MainWindow
         {
             Motion(panel).Set(0, RevealRise, 0, PanelFromScale, material: 0);
         }
+        Motion(MessagesSlab).Set(0, 0, 0);
+        SurfaceContent.Opacity = 0;
+        SurfaceContent.IsHitTestVisible = false;
         Motion(TitleBarRow, affectsGlass: false).Set(0, 0, 0);
 
         var card = Motion(StartupCard);
@@ -137,6 +149,8 @@ public sealed partial class MainWindow
     /// refreshes.</summary>
     private async void OnBackendCameOnline()
     {
+        _startupBackendReady = true;
+        WarmAfterStartupReveal();
         if (!_revealed) App.LogStartup("window heard the backend");
         if (!_revealed) SetStartupStep(0.45, LoadSavedSpace() == ChatSpace.Freeform ? "Opening Freeform" : "Loading workspaces");
         await ProjectsViewModel.RefreshAsync();
@@ -195,6 +209,11 @@ public sealed partial class MainWindow
     {
         if (_revealed) return;
         _revealed = true;
+        // Realizing stored bubbles also builds their Markdown and runs text layout. Finish
+        // that work under the startup card and anchor to the newest row before moving the panels.
+        var layoutStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+        ScrollChatToEnd();
+        App.Log($"startup: initial chat layout {System.Diagnostics.Stopwatch.GetElapsedTime(layoutStarted).TotalMilliseconds:F0} ms");
         App.Log($"startup: revealing ({why}) after {System.Diagnostics.Stopwatch.GetElapsedTime(_launchedAt).TotalMilliseconds:F0} ms");
         App.LogStartup("reveal");
 
@@ -206,23 +225,62 @@ public sealed partial class MainWindow
         if (shown < minimum) await Task.Delay(minimum - shown);
         if (_progressRunning) await Task.Delay(250);
 
+        App.LogStartup("panel motion started");
+        _lastStartupFrame = System.Diagnostics.Stopwatch.GetTimestamp();
+        CompositionTarget.Rendering += CountStartupFrame;
         BodyGrid.IsHitTestVisible = true;
-        _ = DissolveStartupCardAsync();
-        _ = Motion(TitleBarRow, affectsGlass: false).AnimateTo(0, 0, 1, PanelIn);
-        foreach (var panel in StartupPanels)
+        var animations = new List<Task>
         {
-            _ = MaterialisePanelAsync(panel);
-            await Task.Delay(PanelStagger);
+            DissolveStartupCardAsync(),
+            Motion(TitleBarRow, affectsGlass: false).AnimateTo(0, 0, 1, PanelIn, catchUpAfterStall: true),
+        };
+        var panels = StartupPanels;
+        for (var i = 0; i < panels.Length; i++)
+        {
+            animations.Add(MaterialisePanelAsync(panels[i], PanelStagger * i));
         }
-        _ = EnsureRevealedAsync();
+        var chatStart = PanelStagger * panels.Length;
+        animations.Add(RevealChatAsync(chatStart));
+        _ = FinishRevealAfterAnimationsAsync(Task.WhenAll(animations));
+        _ = SettleRevealAtDeadlineAsync(chatStart + TimeSpan.FromSeconds(2));
     }
 
-    /// <summary>Safety net for the hand-off: a spring that stalls mid-flight must not leave the
-    /// card over the window or a panel half-materialised. After the sequence's time, everything
-    /// is put where it ends.</summary>
-    private async Task EnsureRevealedAsync()
+    private void CountStartupFrame(object? sender, object args)
     {
-        await Task.Delay(2000);
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        _longestStartupFrameMs = Math.Max(_longestStartupFrameMs,
+            System.Diagnostics.Stopwatch.GetElapsedTime(_lastStartupFrame, now).TotalMilliseconds);
+        _lastStartupFrame = now;
+        _startupFrames++;
+    }
+
+    private async Task FinishRevealAfterAnimationsAsync(Task animations)
+    {
+        try
+        {
+            await animations;
+            FinishStartupReveal(useFallback: false);
+        }
+        catch (Exception failure)
+        {
+            App.Log($"startup: panel animation failed: {failure.GetBaseException().Message}");
+            FinishStartupReveal(useFallback: true);
+        }
+    }
+
+    private async Task SettleRevealAtDeadlineAsync(TimeSpan delay)
+    {
+        // Use a high-priority callback so a stalled animation cannot keep the startup card
+        // behind the work that stalled it.
+        await Task.Delay(delay).ConfigureAwait(false);
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.High, () => FinishStartupReveal(useFallback: true));
+    }
+
+    private void FinishStartupReveal(bool useFallback)
+    {
+        if (_startupPanelsSettled) return;
+        _startupPanelsSettled = true;
+        CompositionTarget.Rendering -= CountStartupFrame;
         if (StartupOverlay.Visibility == Visibility.Visible)
         {
             Motion(StartupCard).Set(0, 0, 0);
@@ -235,8 +293,19 @@ public sealed partial class MainWindow
             Motion(TitleBarRow, affectsGlass: false).Set(0, 0, 1);
         foreach (var panel in StartupPanels)
         {
-            if (panel.Opacity < 0.99) Motion(panel).Set(0, 0, 1);
+            if (useFallback || panel.Opacity < 0.99) Motion(panel).Set(0, 0, 1);
         }
+        if (MessagesSlab.Opacity < 0.99)
+        {
+            Motion(MessagesSlab).Set(0, 0, 1);
+            SurfaceContent.Opacity = 1;
+        }
+        _startupChatFade?.Stop();
+        _startupChatFade = null;
+        SurfaceContent.IsHitTestVisible = true;
+        App.LogStartup("panels settled");
+        App.Log($"startup: panel frames {_startupFrames}, longest gap {_longestStartupFrameMs:F0} ms, fallback {useFallback}");
+        WarmAfterStartupReveal();
     }
 
     /// <summary>Opening a session animates nothing, so a list a switch left hidden would hide
@@ -250,21 +319,49 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>Clear glass rising into place, then its frost and tint condensing onto it.</summary>
-    private async Task MaterialisePanelAsync(UIElement panel)
+    private async Task RevealChatAsync(TimeSpan delay)
     {
+        await Task.Delay(delay);
+        if (_startupPanelsSettled) return;
+
+        // Publish the chat glass once. XAML opacity runs on the compositor, without publishing
+        // the slab or its controls to the glass renderer on every step of the fade.
+        Motion(MessagesSlab).Set(0, 0, 1);
+        var opacity = new DoubleAnimation
+        {
+            From = 0,
+            To = 1,
+            Duration = new Duration(StartupChatFadeDuration),
+            EnableDependentAnimation = false,
+        };
+        Storyboard.SetTarget(opacity, SurfaceContent);
+        Storyboard.SetTargetProperty(opacity, nameof(UIElement.Opacity));
+        _startupChatFade = new Storyboard { FillBehavior = FillBehavior.Stop };
+        _startupChatFade.Children.Add(opacity);
+        SurfaceContent.Opacity = 1;
+        _startupChatFade.Begin();
+        SurfaceContent.IsHitTestVisible = true;
+        App.LogStartup("stationary chat revealed");
+        await Task.Delay(StartupChatFadeDuration);
+    }
+
+    /// <summary>Clear glass rising into place, then its frost and tint condensing onto it.</summary>
+    private async Task MaterialisePanelAsync(UIElement panel, TimeSpan startDelay)
+    {
+        if (startDelay > TimeSpan.Zero) await Task.Delay(startDelay);
+        if (_startupPanelsSettled) return;
         var motion = Motion(panel);
-        _ = motion.AnimateTo(0, 0, 1, PanelIn);
+        _ = motion.AnimateTo(0, 0, 1, PanelIn, catchUpAfterStall: true);
         await Task.Delay(CondenseLag);
-        await motion.AnimateMaterial(1, Condense);
+        if (!_startupPanelsSettled) await motion.AnimateMaterial(1, Condense, catchUpAfterStall: true);
     }
 
     /// <summary>The card swells and evaporates: its frost goes first, then the lens itself.</summary>
     private async Task DissolveStartupCardAsync()
     {
         var card = Motion(StartupCard);
-        _ = card.AnimateMaterial(0, Evaporate);
-        await card.AnimateTo(0, 0, 0, CardDissolve, CardSwell);
+        _ = card.AnimateMaterial(0, Evaporate, catchUpAfterStall: true);
+        await card.AnimateTo(0, 0, 0, CardDissolve, CardSwell, catchUpAfterStall: true);
         _startupBreathing?.Stop();
         _startupBreathing = null;
         StartupOverlay.Visibility = Visibility.Collapsed; // and its glass leaves the scene

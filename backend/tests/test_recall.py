@@ -2,8 +2,7 @@
 keyword + meaning over thread episode records, past time spans, and the scope rule -- Freeform
 sees the thread and every real project's chats, a project chat only its own project."""
 import json
-import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import text
@@ -92,18 +91,24 @@ def test_scope_freeform_sees_projects_but_a_project_sees_only_itself(env):
     assert "APA seven" in in_thesis and "MLA" not in in_thesis
 
 
-def test_a_time_span_alone_lists_what_was_discussed(env):
-    store, engine = env
+@pytest.mark.parametrize(("now", "in_last_month"), [(NOW, False), (datetime(2026, 11, 1, 10), True)])
+def test_a_time_span_alone_lists_what_was_discussed(env, monkeypatch, now, in_last_month):
+    store, _ = env
+    monkeypatch.setattr(recall_mod, "parse_past", lambda span: parse_past(span, now))
     eps = ThreadEpisodes(store)
     first = eps.context(THREAD_SESSION_ID)
     _chat(store, THREAD_SESSION_ID, "plan the Ooty trip", "Two days.")
     eps.context(THREAD_SESSION_ID, new_topic=True)
-    yesterday = time.time() - 86400
+    yesterday = (now - timedelta(days=1)).timestamp()
     store.update_episode(first.episode["id"], record_status="done", title="Ooty trip", started_at=yesterday,
                          ended_at=yesterday + 600)
     out = recall(when="yesterday", session_id=THREAD_SESSION_ID)
     assert "Ooty trip" in out
-    assert recall(when="last month", session_id=THREAD_SESSION_ID).startswith("No conversations found")
+    last_month = recall(when="last month", session_id=THREAD_SESSION_ID)
+    if in_last_month:
+        assert "Ooty trip" in last_month
+    else:
+        assert last_month.startswith("No conversations found")
 
 
 def test_meaning_matches_a_record_without_shared_words(env, monkeypatch):

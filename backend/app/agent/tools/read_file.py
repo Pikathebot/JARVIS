@@ -1,10 +1,64 @@
 import os
+import time
 from pathlib import Path
 from typing import Optional
-from app.config import settings
-from app.agent.tools.paths import resolve_tool_path
-from app.agent.tools.file_kinds import binary_refusal, file_facts, is_binary
+from app.agent.tools.paths import freeform_root, resolve_tool_path
+from app.agent.tools.file_kinds import CLUTTER_DIRS, binary_refusal, file_facts, is_binary
 from app.agent.tools.doc_readers import kind_of, read_document
+
+_MAX_TEXT_CHARS = 2 * 1024 * 1024
+_SEARCH_SECONDS = 3
+_SEARCH_ENTRIES = 20_000
+
+
+def _find_by_name(root: Path, name: str) -> Optional[Path]:
+    deadline = time.monotonic() + _SEARCH_SECONDS
+    remaining = _SEARCH_ENTRIES
+    name = os.path.normcase(name)
+    folders = [root]
+    while folders and time.monotonic() < deadline:
+        try:
+            with os.scandir(folders.pop()) as entries:
+                for entry in entries:
+                    if not remaining or time.monotonic() >= deadline:
+                        return None
+                    remaining -= 1
+                    if os.path.normcase(entry.name) == name and entry.is_file():
+                        candidate = Path(entry.path).resolve()
+                        if root in candidate.parents:
+                            return candidate
+                    elif entry.name not in CLUTTER_DIRS and entry.is_dir(follow_symlinks=False):
+                        folders.append(entry.path)
+        except OSError:
+            continue
+    return None
+
+
+def _read_text_range(stream, first: int, last: Optional[int]):
+    deadline = time.monotonic() + _SEARCH_SECONDS
+    parts = []
+    remaining = _MAX_TEXT_CHARS
+    line = 1
+    partial = False
+    large_file = os.fstat(stream.fileno()).st_size > _MAX_TEXT_CHARS
+    while True:
+        if time.monotonic() >= deadline:
+            return "Error: Reading this line range took too long."
+        part = stream.readline(64 * 1024)
+        if not part:
+            total = line if partial else line - 1
+            break
+        if line >= first and (last is None or line <= last):
+            if len(part) > remaining:
+                return "Error: This line range is too large. Request fewer or shorter lines."
+            parts.append(part)
+            remaining -= len(part)
+        partial = not part.endswith("\n")
+        if not partial:
+            if large_file and line == last and line >= first:
+                return None, "".join(parts)
+            line += 1
+    return total, "".join(parts)
 
 def read_file(
     file_path: str,
@@ -52,15 +106,8 @@ def read_file(
                 path = cand_res
                 break
 
-    # Recursive search inside workspace if still not found
-    if not path.exists() and ws_root.exists() and ws_root.is_dir():
-        target_name = Path(raw_path).name
-        for found_file in ws_root.rglob(target_name):
-            if found_file.is_file():
-                cand_res = found_file.resolve()
-                if cand_res == ws_root or ws_root in cand_res.parents:
-                    path = cand_res
-                    break
+    if not path.exists() and ws_root != freeform_root():
+        path = _find_by_name(ws_root, Path(raw_path).name) or path
 
     if not path.exists():
         return f"Error: File not found at '{file_path}' within workspace '{ws_root}'."
@@ -85,27 +132,40 @@ def read_file(
             return content
         if start_line is None and end_line is None:
             return note + content
-        lines = content.splitlines(keepends=True)
-    else:
-        try:
-            with open(path, "r", encoding="utf-8", errors="replace") as f:
-                if start_line is None and end_line is None:
-                    return note + f.read()
-                lines = f.readlines()
-        except Exception as e:
-            return f"Error reading file '{file_path}': {str(e)}"
 
     # A line range: say which lines these are, so the model can ask for the next part.
-    total = len(lines)
     try:
         first = max(1, int(start_line)) if start_line is not None else 1
-        last = min(total, int(end_line)) if end_line is not None else total
+        last = int(end_line) if end_line is not None else None
     except (TypeError, ValueError):
         return "Error: start_line and end_line must be whole numbers."
+
+    if document:
+        lines = content.splitlines(keepends=True)
+        total = len(lines)
+        selected = "".join(lines[first - 1:max(0, last) if last is not None else None])
+    else:
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as stream:
+                if start_line is None and end_line is None:
+                    content = stream.read(_MAX_TEXT_CHARS + 1)
+                    if len(content) > _MAX_TEXT_CHARS:
+                        return "Error: This file is too large to read at once. Specify a line range."
+                    return note + content
+                result = _read_text_range(stream, first, last)
+        except OSError as e:
+            return f"Error reading file '{file_path}': {e}"
+        if isinstance(result, str):
+            return result
+        total, selected = result
+
+    if total is None:
+        return note + f"[Lines {first}-{last} in '{file_path}']\n" + selected
+    last = min(total, last) if last is not None else total
     if total == 0:
         return f"'{file_path}' is empty."
     if first > total:
         return f"Error: start_line {first} is past the end of '{file_path}' ({total} lines)."
     if last < first:
         return f"Error: end_line {last} is before start_line {first}."
-    return note + f"[Lines {first}-{last} of {total} in '{file_path}']\n" + "".join(lines[first - 1:last])
+    return note + f"[Lines {first}-{last} of {total} in '{file_path}']\n" + selected
