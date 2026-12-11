@@ -14,7 +14,7 @@ _QUOTED_SECRET = re.compile(
 )
 _LABELED = re.compile(
     rf"(?i)(\b{_SECRET_LABEL}[\"']?\s*[:=]\s*[\"']?)"
-    r"[^\s\"',;&<>\[\](){}`]+"
+    r"([^\s\"',;&<>\[\](){}`]+)([.(\[]?)"
 )
 _URL_AUTH = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/@:]+:[^\s/@]+@")
 _PROVIDER_KEY = re.compile(
@@ -42,10 +42,21 @@ def _scrub_card(match: re.Match[str]) -> str:
     return value
 
 
+def _scrub_labeled(match: re.Match[str]) -> str:
+    """Only a value that looks like a secret: code (`token = settings.api_token`, `secret: return`) and plain
+    numbers (`max token: 4096`) stay, or a file read back would be written out with the placeholder in it."""
+    label, value, after = match.groups()
+    code_like = after or "." in value
+    secret_like = len(value) >= 20 or (
+        len(value) >= 6 and any(c.isalpha() for c in value) and any(c.isdigit() for c in value)
+    )
+    return match[0] if code_like or not secret_like else label + REDACTED + after
+
+
 def scrub_text(text: str) -> str:
     text = _AUTH.sub(r"\g<1>" + REDACTED, text)
     text = _QUOTED_SECRET.sub(r"\g<1>\g<2>" + REDACTED + r"\g<2>", text)
-    text = _LABELED.sub(r"\g<1>" + REDACTED, text)
+    text = _LABELED.sub(_scrub_labeled, text)
     text = _URL_AUTH.sub(r"\g<1>" + REDACTED + "@", text)
     text = _PROVIDER_KEY.sub(REDACTED, text)
     text = _JWT.sub(REDACTED, text)

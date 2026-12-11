@@ -644,8 +644,8 @@ dark / light glass / high contrast; Segoe Fluent icons; new mark (blue orb behin
 
 **Startup motion (2026-12-01):** the center chat glass appears at its final size and material
 at the existing stagger point. Its XAML content fades in over 180 ms on the compositor.
-The sidebar and toolbar retain their spring entrances. Publication to the design artifact
-is pending access to the artifact.
+The sidebar and toolbar retain their spring entrances. Published to the design artifact's
+AppLayout spec 2026-12-11.
 
 **a. Code phase 1 -- tokens into the app (2026-09-27, build-verified):**
 - `Jarvis.Glass/Theme/JarvisPalette.cs`: every colour per appearance, the one source. GlassLab
@@ -3830,5 +3830,12 @@ Stock Spark remains selected. The evidence-v2 edit saved review tokens but found
   Bin, its sampling entry removed; `LLAMA_EXTRA_ARGS_BY_MODEL`, built only for its q5_1 KV, removed again).
   Open: Spark thinking-off weak spots (case 14 tools on a plain question, case 15 hidden instruction) matter when
   the user turns thinking Off; both models still miss 22, 28 (Nanbeige), 30, 34.
-- **Earlier note (12-10):** thinking-off run of both was planned for 12-11 (done above). Full backend suite 1859 pass (2 live-server tests
+- **Earlier note (12-10):** thinking-off run of both was planned for 12-11 (done above).
+- **Codex review fix (2026-12-11): credential masking damaged code.** `secret_scrubbing._LABELED` masked any value
+  after `token`/`secret`/`password` + `:`/`=`, so a read of source code showed `token = [redacted]`, `if not secret:
+  [redacted]`, `max token: [redacted]` -- and a model writing that file back would save the mask. Now a labelled
+  value is masked only when it looks like a secret (>= 20 chars, or >= 6 with letters and digits) and isn't code
+  (a dot, or followed by `.`, `(`, `[`). `execute_tool` refuses write_file / patch_file / artifact writes whose new
+  text contains `[redacted]`. Provider keys, JWTs, auth headers, URL passwords and card numbers are masked as before.
+  Tests: `test_secret_scrubbing.py`. Full suite 1882 pass. Full backend suite 1859 pass (2 live-server tests
   deselected while the eval ran). Unverified on device: the app with b13145, fast = Spark, and Nanbeige.

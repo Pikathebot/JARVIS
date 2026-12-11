@@ -3,7 +3,7 @@ import logging
 from typing import Callable, Any, Literal, Optional
 from pydantic import BaseModel, Field
 
-from app.secret_scrubbing import scrub_data, scrub_text
+from app.secret_scrubbing import REDACTED, scrub_data, scrub_text
 from app.agent.tools.read_file import read_file
 from app.agent.tools.list_directory import list_directory
 from app.agent.tools.sample_tools import execute_command, delete_file
@@ -554,6 +554,12 @@ def execute_tool(
             if "context" in valid_params and "context" not in filtered_args:
                 filtered_args["context"] = context
 
+        # The model saw secrets masked; writing its copy back would replace the real value with the mask.
+        if tool_name in _FILE_WRITERS and any(
+            REDACTED in str(filtered_args.get(k) or "") for k in ("content", "replacement_block")
+        ):
+            return (f"Error: the new text contains '{REDACTED}', a masked secret, not the real value. "
+                    "Leave that part of the file as it is (patch around it) or ask the user for the value.")
         logger.info("Executing tool '%s' with filtered args: %s", tool_name, scrub_data(filtered_args))
         result = func(**filtered_args)
         return str(result)
@@ -573,6 +579,8 @@ def execute_tool(
 # Downloads" had no way to save). All six cost Freeform turns that had nothing to do with files
 # (eval 2026-10-18: 28/30 -> 18/30), so the user trimmed them to these three the same day.
 FREEFORM_MODE = "FREEFORM"
+_FILE_WRITERS = frozenset({"write_file", "patch_file", "create_artifact", "update_artifact", "patch_artifact"})
+
 WORKSPACE_BOUND_TOOLS = frozenset({
     "execute_command", "update_artifact",  # create/patch/read_artifact left 2026-11-08: Freeform keeps its own (PLAN 4.35)
     "git_status", "git_diff", "git_log", "git_commit", "git_switch",
