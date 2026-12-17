@@ -159,6 +159,9 @@ async def test_stream_accumulates_tool_calls_and_yields_deltas():
                                             tools=[web_search], reasoning_budget=512):
             events.append(ev)
         assert stream.call_args.kwargs["json"]["reasoning_budget_tokens"] == 512
+        info = events[-1]["raw"]["inference"]
+        assert info["requested_reasoning_budget_tokens"] == 512
+        assert info["requested_max_tokens"] == stream.call_args.kwargs["json"].get("max_tokens")
 
         # Verify text deltas. Exact chunk boundaries are no longer guaranteed to match the SSE
         # deltas one-to-one: ThinkTagStreamScanner holds back a trailing fragment that could still

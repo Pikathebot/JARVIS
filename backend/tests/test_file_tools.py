@@ -37,6 +37,22 @@ def test_write_file_creation():
     assert target_file.read_text(encoding="utf-8") == content
 
 
+def test_flashcards_repair_only_unambiguous_answer_commas():
+    path = TEST_DIR / "flashcards" / "commas.csv"
+    deck = "question,answer,box,due\nCan jobs starve?,Yes, they can,1,2026-12-16\n"
+    assert "Successfully wrote" in write_file(str(path), deck)
+    assert "Error: invalid flashcard" in write_file(str(path), deck.replace("starve?", "starve"))
+    assert path.read_text(encoding="utf-8") == deck.replace("Yes, they can", '"Yes, they can"')
+
+
+def test_invalid_flashcards_preserve_existing_deck():
+    path = TEST_DIR / "flashcards" / "os.csv"
+    deck = 'question,answer,box,due\n"One, two?",Three,1,2026-12-14\n'
+    assert "Successfully wrote" in write_file(str(path), deck)
+    assert "Error: invalid flashcard" in write_file(str(path), deck.replace('"One, two?",', "Two?"))
+    assert path.read_text(encoding="utf-8") == deck
+
+
 def test_write_file_overwrite_prevention():
     target_file = TEST_DIR / "existing.txt"
     target_file.write_text("initial content", encoding="utf-8")

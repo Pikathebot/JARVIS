@@ -46,7 +46,10 @@ def save(state: dict[str, Any]) -> None:
     p = store_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
+    payload = json.dumps(state, indent=1).encode("utf-8")
+    tmp.write_bytes(payload)
+    if tmp.read_bytes() != payload:
+        raise OSError("Could not verify the calendar update.")
     tmp.replace(p)
 
 
@@ -261,7 +264,7 @@ def parse_duration(text: str) -> tuple[Optional[timedelta], str]:
     if not t:
         return None, ""
     if t.isdigit():
-        return timedelta(minutes=int(t)), ""
+        t += "m"
     m = _DURATION_RE.fullmatch(t)
     if not m or not (m.group(1) or m.group(2)):
         return None, f"Error: couldn't read the duration '{text}'. Use e.g. '1h', '30m' or '1h30m'."
@@ -342,10 +345,64 @@ def resolve_action(action: Any, title: Any = "", when: Any = "", event: Any = ""
 # What comes back every year: a title like this with no repeat given is added yearly (eval 2026-10-29,
 # case 2: five birthdays went in as one-off 09:00 meetings, three of them already past).
 _YEARLY_TITLE = re.compile(r"\b(?:birthdays?|b'?day|anniversar(?:y|ies))\b", re.IGNORECASE)
+_NEEDS_TIME = "Error: a timed duration needs a start time. Include it in when (e.g. 'Monday 10am') or omit duration for an all-day event."
+_CLOCK = r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?"
+_RANGE = re.compile(r"(?<![\d-])" + _CLOCK + r"\s*(?:to|[-–—])\s*" + _CLOCK + r"\b(?!-)", re.I)
+
+
+def requested_clock_ranges(request: str) -> list[tuple[int, int, int]]:
+    """Source offset, start minute and duration for each explicit clock range."""
+    ranges = []
+    for m in _RANGE.finditer(request.lower()):
+        h1, m1, ap1, h2, m2, ap2 = m.groups()
+        if not (ap1 or ap2 or (m1 and m2)):
+            continue
+        start = int(h1) * 60 + int(m1 or 0)
+        end = int(h2) * 60 + int(m2 or 0)
+        if ap2:
+            end = end % 720 + (720 if ap2 == "pm" else 0)
+        if ap1:
+            start = start % 720 + (720 if ap1 == "pm" else 0)
+        elif ap2 and int(h1) <= 12:
+            start = (end - (end - start) % 720) % 1440
+        ranges.append((m.start(), start, (end - start) % 1440))
+    return ranges
+
+
+def _time_mismatch(request: str, title: str, at: datetime, all_day: bool, length: timedelta) -> str:
+    """Check explicit clock ranges, including '10 to 11am, ... 2 to 3:30pm' in a timetable."""
+    if not request or re.search(r"\ball[ -]day\b", request, re.I):
+        return ""
+    clocks = re.findall(r"\b(?:\d{1,2}:\d{2}(?:\s*(?:am|pm))?|\d{1,2}\s*(?:am|pm))\b", request, re.I)
+    duration = re.findall(r"\bfor (\d+\s*(?:h(?:ours?|rs?)?|m(?:inutes?|ins?)?))\b", request, re.I)
+    if all_day and (clocks or duration):
+        return "Error: the request includes a time. Include the start time in when and the length in duration."
+    if len(duration) == 1 and len(clocks) <= 1 and parse_duration(duration[0])[0] != length:
+        return f"Error: use the requested duration {duration[0]}."
+    if re.search(r"\b(?:move|reschedule|shift|change)\b.*?\bfrom\b", request, re.I):
+        return ""  # "move it from 10am to 11am" names the old and new times
+    ranges = requested_clock_ranges(request)
+    if len(ranges) > 1:
+        pos = request.casefold().find(title.casefold())
+        if pos < 0 and requested_clock_ranges(title):
+            # A generated schedule suffix can hide the subject and even contradict the event.
+            return "Error: use only the subject as title. Put the time in when, duration and repeat."
+        if pos < 0:
+            return ""
+        ranges = [r for r in ranges if r[0] >= pos]
+    if ranges:
+        _, start, minutes = ranges[0]
+        if minutes and (all_day or at.hour * 60 + at.minute != start or length != timedelta(minutes=minutes)):
+            return f"Error: use the requested start time {start // 60:02}:{start % 60:02} and duration {minutes}m for {title}."
+    elif len(clocks) == 1:
+        clock, _, err = parse_when(clocks[0], at)
+        if not err and clock.time() != at.time():
+            return f"Error: use the requested time {clocks[0]}."
+    return ""
 
 
 def calendar(action: str = "", title: str = "", when: str = "", duration: str = "", event: str = "",
-             repeat: str = "", session_id: Optional[str] = None, occurrence: str = "") -> str:
+             repeat: str = "", session_id: Optional[str] = None, occurrence: str = "", user_message: str = "") -> str:
     """
     Calendar agenda and events, synced with Google.
 
@@ -368,7 +425,7 @@ def calendar(action: str = "", title: str = "", when: str = "", duration: str = 
     occurrence = str(occurrence or "").strip()
     if occurrence and act not in ("move", "delete"):
         return "Error: occurrence is only for move or delete."
-    out = _calendar(act, title, when, duration, event, repeat, session_id, occurrence)
+    out = _calendar(act, title, when, duration, event, repeat, session_id, occurrence, user_message)
     if act in ("add", "move", "delete") and not out.startswith(("Error", "Not saved", "Already")):
         sync_soon()  # and this change to Google, in the background
     return out
@@ -471,7 +528,7 @@ def _edit_occurrence(ev: dict[str, Any], act: str, original: str, when: str, now
 
 
 def _calendar(act: str, title: str, when: str, duration: str, event: str, repeat: str,
-              session_id: Optional[str], occurrence: str) -> str:
+              session_id: Optional[str], occurrence: str, user_message: str) -> str:
     now = _now()
     with LOCK:
         state = load()
@@ -514,9 +571,13 @@ def _calendar(act: str, title: str, when: str, duration: str, event: str, repeat
             at, all_day, err = parse_when(when, now)
             if err:
                 return err
+            if all_day and re.fullmatch(r"all[- ]day", str(duration).strip(), re.I):
+                duration = ""
             span, err = parse_duration(duration)
             if err:
                 return err
+            if all_day and span:
+                return _NEEDS_TIME
             kind, days, until, err = parse_repeat(repeat, now)
             if err:
                 return err
@@ -525,6 +586,8 @@ def _calendar(act: str, title: str, when: str, duration: str, event: str, repeat
             if until and until < f"{at:%Y-%m-%d}":
                 return f"Error: the repeat ends ({until}) before the first time ({at:%Y-%m-%d})."
             end = at + (timedelta(days=1) if all_day else span or timedelta(hours=1))
+            if err := _time_mismatch(user_message, name, at, all_day, end - at):
+                return err
             ev = {"id": new_id(events), "title": name, "start": _stamp(at, all_day), "end": _stamp(end, all_day),
                   "location": "", "gid": "", "dirty": True, "updated": time.time()}
             if kind == "yearly" or (not kind and not str(repeat or "").strip() and _YEARLY_TITLE.search(name)):
@@ -535,6 +598,9 @@ def _calendar(act: str, title: str, when: str, duration: str, event: str, repeat
                     ev["until"] = until
             dup = next((e for e in _live(events) if e["title"].lower() == name.lower() and e["start"] == ev["start"]), None)
             if dup is not None:
+                if ((span and dup["end"] != ev["end"]) or
+                        (kind and any(dup.get(k) != ev.get(k) for k in ("days", "repeat", "until")))):
+                    return f"Error: {label(dup)} already starts then with different timing or recurrence. No change made."
                 return f"Already on the calendar: {label(dup)}."
             events.append(ev)
             save(state)
@@ -580,9 +646,13 @@ def _calendar(act: str, title: str, when: str, duration: str, event: str, repeat
                     return (f"Error: '{ev['title']}' repeats on {names}, so it isn't clear which day moves. Delete it and add "
                             "it again with the new days (repeat='weekly ...').")
         if all_day:
+            if span:
+                return _NEEDS_TIME
             length = old_len if was_all_day else timedelta(days=1)
         else:
             length = span or (old_len if not was_all_day else timedelta(hours=1))
+        if err := _time_mismatch(user_message, ev["title"], at, all_day, length):
+            return err
         if all_day != was_all_day and ev.get("occurrence_edits"):
             return "Error: keep the series timed or all-day while it has individual occurrence edits."
         if ev.get("repeat") == "weekly" and at.weekday() not in weekdays_of(ev):

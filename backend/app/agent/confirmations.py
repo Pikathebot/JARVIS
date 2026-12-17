@@ -160,8 +160,7 @@ class ConfirmationRegistry:
                 (stale if action_id in self._expired else unknown).append(action_id)
             elif entry.expires_at <= current:
                 # Lapsed but not yet swept by the watcher -- same answer either way.
-                self._pending.pop(action_id, None)
-                self._expired.append(action_id)
+                self._lapse(entry)
                 stale.append(action_id)
             elif session_id is not None and entry.session_id != session:
                 unknown.append(action_id)  # asked in another conversation: stays pending there
@@ -176,13 +175,19 @@ class ConfirmationRegistry:
 
     # --------------------------------------------------------------- expiry
 
+    def _lapse(self, entry: PendingConfirmation) -> None:
+        from app.agent import paused_turns, recent_objects
+        self._pending.pop(entry.action_id, None)
+        self._expired.append(entry.action_id)
+        paused_turns.drop_action(entry.action_id)
+        recent_objects.record_declined(entry.session_id, entry.tool, entry.args, expired=True)
+
     def expire(self, now: Optional[float] = None) -> list[PendingConfirmation]:
         """Remove and return every ask whose deadline has passed."""
         current = now if now is not None else time.time()
         lapsed = [p for p in self._pending.values() if p.expires_at <= current]
         for entry in lapsed:
-            self._pending.pop(entry.action_id, None)
-            self._expired.append(entry.action_id)
+            self._lapse(entry)
         return lapsed
 
     def clear(self) -> None:

@@ -34,6 +34,15 @@ public sealed class SseThinkingStatusEvent
     public string Text { get; set; } = "";
 }
 
+public sealed class SseImageProgressEvent
+{
+    public string Stage { get; set; } = "";
+    public string? Device { get; set; }
+    public int Index { get; set; }
+    public int Total { get; set; }
+    public int Described { get; set; }
+}
+
 public sealed class SseToolDraftEvent
 {
     public string Tool { get; set; } = "";
@@ -248,6 +257,9 @@ public sealed class SseDoneEvent
 /// generation speed over all rounds, and the rounds, tools and backend safety nets it needed.</summary>
 public sealed class TurnMetrics
 {
+    public sealed record Round(ThinkingTemplate? Template);
+    public sealed record ThinkingTemplate(bool? EnableThinking, string? ReasoningEffort);
+    public List<Round> Inference { get; set; } = new();
     public int Rounds { get; set; }
     public int Tools { get; set; }
     public double? TtftMs { get; set; }
@@ -265,6 +277,15 @@ public sealed class TurnMetrics
         if (m is not null)
         {
             var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var efforts = m.Inference.Select(round => round.Template switch
+            {
+                { EnableThinking: false } => "Off",
+                { ReasoningEffort: "low" } => "Low",
+                { ReasoningEffort: "high" } => "High",
+                { EnableThinking: true } => "On",
+                _ => null,
+            }).OfType<string>().Distinct().ToList();
+            if (efforts.Count > 0) parts.Add("Thinking " + string.Join(" / ", efforts));
             if (m.TtftMs is double t) parts.Add((t / 1000.0).ToString("0.0", inv) + " s first token");
             if (m.TokensPerSecond is double s) parts.Add(Math.Round(s).ToString(inv) + " tok/s");
             if (m.Rounds > 1) parts.Add($"{m.Rounds} rounds");

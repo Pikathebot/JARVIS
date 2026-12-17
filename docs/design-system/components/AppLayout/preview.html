@@ -1,0 +1,284 @@
+<!-- @dsCard group="Layouts" height=860 width=1280 subtitle="Main window: proposed vs current" -->
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}
+body{margin:0;font-family:var(--font-text);color:var(--label)}
+.ic{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-style:normal;font-size:16px;line-height:1;display:inline-block}
+/* glass stand-in, as on the other cards */
+.glass{--t:.2;--f:10px;background:color-mix(in srgb,var(--glass-tint) calc(var(--t)*100%),transparent);backdrop-filter:blur(var(--f)) saturate(1.3);-webkit-backdrop-filter:blur(var(--f)) saturate(1.3);box-shadow:var(--shadow-panel),inset 0 0 0 1px var(--outline),inset 0 1px 0 rgba(255,255,255,.22)}
+.thick{--t:.62;--f:36px}
+.clear{--t:.10;--f:2px;box-shadow:var(--shadow-control-rest),inset 0 0 0 1px var(--outline),inset 0 1px 0 rgba(255,255,255,.22)}
+[data-theme="light"] .glass{--t:.8} [data-theme="light"] .thick{--t:.9} [data-theme="light"] .clear{--t:.55}
+[data-theme="high-contrast"] .glass{--t:.75;box-shadow:inset 0 0 0 1px var(--outline)} [data-theme="high-contrast"] .thick{--t:.9} [data-theme="high-contrast"] .clear{--t:.3}
+
+/* state switch above the window */
+.bar{display:flex;align-items:center;gap:12px;padding:12px 20px 0}
+.seg{display:inline-flex;padding:2px;border-radius:var(--radius-pill);background:var(--fill-tertiary);box-shadow:inset 0 0 0 1px var(--outline)}
+.seg button{all:unset;cursor:pointer;padding:5px 14px;border-radius:var(--radius-pill);color:var(--label-secondary);font:600 13px/18px var(--font-text)}
+.seg button[aria-pressed="true"]{background:var(--accent-fill);color:var(--on-accent)}
+.bar .hint{color:var(--label-secondary)}
+
+/* the desktop behind the window: glass refracts this */
+.desk{padding:14px 20px 20px}
+.win{position:relative;height:760px;border-radius:10px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08);
+ background:radial-gradient(circle at 12% 20%,#3f6fa8 0 150px,transparent 151px),radial-gradient(circle at 80% 78%,#b0784a 0 210px,transparent 211px),radial-gradient(circle at 55% 5%,#5aa98d 0 120px,transparent 121px),radial-gradient(circle at 35% 95%,#6a5aa0 0 140px,transparent 141px),linear-gradient(135deg,#27303d,#1b2029)}
+[data-theme="light"] .win{background:radial-gradient(circle at 12% 20%,#8fb6e3 0 150px,transparent 151px),radial-gradient(circle at 80% 78%,#e8b98e 0 210px,transparent 211px),radial-gradient(circle at 55% 5%,#9fd8c2 0 120px,transparent 121px),radial-gradient(circle at 35% 95%,#b6a8e0 0 140px,transparent 141px),linear-gradient(135deg,#dfe6ef,#cfd8e4)}
+.wcap{position:absolute;top:0;right:0;height:36px;display:flex;z-index:5}
+.wcap span{width:46px;display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--label)}
+.v{display:none}
+.win.show-proposed .proposed,.win.show-current .current{display:block}
+
+/* ---------- proposed ---------- */
+.proposed{position:absolute;inset:0}
+.p-grid{position:absolute;inset:0;display:grid;grid-template-columns:260px 1fr 0px;gap:8px;padding:8px;transition:grid-template-columns .25s ease}
+.win.inspector .p-grid{grid-template-columns:260px 1fr 380px}
+/* sidebar: the navigation layer, the one big glass pane */
+.side{border-radius:var(--radius-18);display:flex;flex-direction:column;padding:10px;min-height:0}
+.side .hd{display:flex;align-items:center;gap:8px;padding:2px 4px 10px;height:40px}
+.side .hd img{width:24px;height:24px}
+.side .hd .sp{flex:1}
+.ibtn{width:32px;height:32px;border-radius:var(--radius-pill);display:inline-flex;align-items:center;justify-content:center;color:var(--label)}
+.ibtn.on{color:var(--accent)}
+.sseg{display:flex;padding:2px;border-radius:var(--radius-pill);margin:0 2px 8px}
+.sseg span{flex:1;text-align:center;padding:4px 0;border-radius:var(--radius-pill);color:var(--label-secondary)}
+.sseg span.sel{background:var(--fill-primary);color:var(--label)}
+.search{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;margin:0 2px 6px;border-radius:var(--radius-10);background:var(--fill-tertiary);color:var(--placeholder)}
+.search .ic{font-size:14px}
+.gh{padding:12px 8px 4px;color:var(--label-secondary)}
+.row{display:flex;align-items:center;gap:8px;height:34px;padding:0 8px;border-radius:var(--radius-10);color:var(--label);white-space:nowrap}
+.row .t{flex:1;overflow:hidden;text-overflow:ellipsis}
+.row.sel{background:var(--fill-secondary)}
+.row.sel .ic{color:var(--accent)}
+.row .more{color:var(--label-secondary);visibility:hidden}
+.row.hover{background:var(--fill-tertiary)}.row.hover .more{visibility:visible}
+.row .ic{color:var(--label-secondary)}
+.side .foot{margin-top:auto;border-top:1px solid var(--separator);padding-top:6px}
+/* main: one reading surface from the window's top; the toolbar capsules float on its top edge */
+.main{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0}
+.tb{position:absolute;top:0;left:0;right:0;z-index:2;height:40px;display:flex;align-items:center;gap:8px;padding-right:146px}
+.tb .sp{flex:1}
+.cap{display:inline-flex;align-items:center;border-radius:var(--radius-pill);height:32px;padding:0 4px}
+.status{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px 0 10px;border-radius:var(--radius-pill);cursor:pointer}
+.status .dot{color:var(--status-success);font-size:14px}
+.status .ic.ch{font-size:10px;color:var(--label-secondary)}
+.surface{flex:1;min-height:0;padding-top:40px;border-radius:var(--radius-18);display:flex;flex-direction:column;overflow:hidden}
+.scroll{flex:1;overflow:hidden;padding:20px 24px 0}
+.col{max-width:720px;margin:0 auto}
+.chat-title{display:flex;align-items:baseline;gap:10px;padding-bottom:16px;margin-bottom:20px;border-bottom:1px solid var(--separator)}
+.chat-title .footnote{color:var(--label-secondary)}
+.chat-title .eph{margin-left:auto;display:inline-flex;align-items:center;gap:6px;color:var(--label-secondary)}
+.u{display:flex;justify-content:flex-end;margin-bottom:20px}
+.u div{max-width:520px;padding:8px 14px;border-radius:var(--radius-18);background:var(--accent-fill);color:var(--on-accent)}
+.a{display:grid;grid-template-columns:24px 1fr;gap:12px;margin-bottom:18px}
+.a img{width:24px;height:24px;margin-top:1px}
+.a p{margin:0 0 10px}
+.step{display:flex;align-items:center;gap:8px;height:30px;padding:0 10px;border-radius:var(--radius-10);background:var(--fill-tertiary);margin:0 0 6px;color:var(--label-secondary);max-width:460px}
+.step .ok{color:var(--status-success)}
+.step .t{flex:1;color:var(--label)}
+code{font-family:var(--font-mono);font-size:13px;color:var(--accent-text)}
+.conf{border-radius:var(--radius-14);padding:12px 14px;background:color-mix(in srgb,var(--status-warning) 14%,transparent);margin:6px 0 10px;max-width:560px}
+.conf .h{display:flex;align-items:center;gap:8px;color:var(--status-warning)}
+.conf .d{color:var(--label-secondary);margin:4px 0 10px 24px}
+.conf .d code{color:var(--label)}
+.conf .btns{display:flex;gap:8px;margin-left:24px}
+.pill{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 14px;border-radius:var(--radius-pill);font:600 13px/18px var(--font-text)}
+.pill.accent{background:var(--accent-fill);color:var(--on-accent)}
+.pill.plain{background:var(--fill-secondary);color:var(--label)}
+.meta{color:var(--label-tertiary)}
+/* composer: one capsule */
+.cmp{padding:12px 24px 14px}
+.cmp .box{max-width:720px;margin:0 auto;display:flex;align-items:center;gap:6px;min-height:48px;padding:6px 6px 6px 8px;border-radius:24px;background:var(--fill-tertiary);box-shadow:inset 0 0 0 1px var(--outline)}
+.cmp .box .ph{flex:1;color:var(--placeholder);padding-left:4px}
+.cmp .send{width:34px;height:34px;border-radius:50%;background:var(--accent-fill);color:var(--on-accent);display:inline-flex;align-items:center;justify-content:center}
+.cmp .under{max-width:720px;margin:6px auto 0;text-align:center;color:var(--label-tertiary)}
+/* status popover */
+.pop{position:absolute;top:44px;right:146px;width:320px;border-radius:var(--radius-18);padding:16px;display:none;z-index:4}
+.win.status-open .pop{display:block}
+.pop .m{display:flex;justify-content:space-between;align-items:baseline;margin-top:12px}
+.pop .m .data{color:var(--label-secondary)}
+.meter{height:6px;border-radius:3px;background:var(--meter-track);margin-top:6px;overflow:hidden}
+.meter i{display:block;height:100%;background:var(--meter-normal);border-radius:3px}
+.pop .sw{display:flex;align-items:center;justify-content:space-between;margin-top:14px;padding-top:12px;border-top:1px solid var(--separator)}
+.pop .sw .footnote{color:var(--label-secondary)}
+.tog{width:40px;height:24px;border-radius:12px;background:var(--toggle-on);position:relative;flex:none}
+.tog::after{content:"";position:absolute;right:2px;top:2px;width:20px;height:20px;border-radius:50%;background:var(--thumb);box-shadow:var(--shadow-thumb)}
+.tog.off{background:var(--toggle-off)}.tog.off::after{right:auto;left:2px}
+.pop .acts{display:flex;gap:8px;margin-top:14px}
+/* inspector */
+.insp{border-radius:var(--radius-18);display:flex;flex-direction:column;overflow:hidden;min-width:0;padding-top:40px}
+.win:not(.inspector) .insp{visibility:hidden}
+.insp .ih{display:flex;align-items:center;gap:8px;padding:12px 12px 8px}
+.insp .tabs{display:flex;gap:2px;padding:0 10px 10px;border-bottom:1px solid var(--separator)}
+.insp .tabs span{padding:4px 10px;border-radius:var(--radius-pill);color:var(--label-secondary);white-space:nowrap}
+.insp .tabs span.sel{background:var(--fill-secondary);color:var(--label)}
+.insp .file{display:flex;align-items:center;gap:8px;padding:12px 14px}
+.insp .file .footnote{color:var(--label-secondary)}
+.insp pre{margin:0 12px 12px;padding:12px;border-radius:var(--radius-10);background:var(--surface-code);font:13px/20px var(--font-mono);color:var(--label);white-space:pre;overflow:hidden;flex:1}
+.k{color:var(--syntax-keyword)}.s{color:var(--syntax-string)}.n{color:var(--syntax-number)}.c{color:var(--syntax-comment)}
+.callout{position:absolute;display:flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:#ff9f0a;color:#1c1c1e;font:700 11px/1 var(--font-small);box-shadow:0 0 0 2px rgba(0,0,0,.35);z-index:6}
+.win.nocallouts .callout,.win.inspector .callout,.win.status-open .callout{display:none}
+
+/* ---------- current (as shipped, 2026-09-27) ---------- */
+.current{position:absolute;inset:0}
+.c-title{position:absolute;top:0;left:0;right:0;height:36px;display:flex;align-items:center;padding-left:14px;gap:8px;color:var(--label)}
+.c-grid{position:absolute;top:36px;left:0;right:0;bottom:0;display:grid;grid-template-columns:260px 1fr;gap:8px;padding:0 8px 8px}
+.c-side{border-radius:var(--radius-18);padding:12px;display:flex;flex-direction:column;gap:10px}
+.c-side .hd{display:flex;gap:8px;align-items:center;padding:4px}
+.c-side .hd img{width:22px}
+.c-cap{height:40px;border-radius:var(--radius-pill);display:flex;align-items:center;justify-content:center}
+.c-cap.accent{background:color-mix(in srgb,var(--accent-fill) 80%,transparent);color:var(--on-accent)}
+.c-sess{height:38px;border-radius:var(--radius-10);display:flex;align-items:center;justify-content:space-between;padding:0 12px}
+.c-main{display:grid;grid-template-rows:56px 1fr 60px;gap:8px;min-width:0}
+.c-head{border-radius:var(--radius-18);display:flex;align-items:center;gap:10px;padding:0 10px 0 16px}
+.c-head .sp{flex:1}
+.c-ok{display:inline-flex;align-items:center;gap:6px;color:var(--status-success);padding:4px 10px;border-radius:var(--radius-pill);box-shadow:inset 0 0 0 1px var(--outline)}
+.c-lbl{color:var(--label-secondary);display:inline-flex;align-items:center;gap:8px}
+.c-chat{border-radius:var(--radius-18);padding:24px 28px;overflow:hidden}
+.c-u{display:flex;justify-content:flex-end;margin-bottom:16px}
+.c-u div{padding:8px 14px;border-radius:var(--radius-18);background:color-mix(in srgb,var(--accent-fill) 80%,transparent);color:var(--on-accent)}
+.c-a{padding:10px 14px;border-radius:var(--radius-18);margin-bottom:12px}
+.c-comp{display:flex;align-items:center;gap:10px}
+.c-comp .f{flex:1;height:44px;border-radius:var(--radius-pill);display:flex;align-items:center;padding:0 16px;color:var(--placeholder)}
+</style></head><body>
+<div class="bar">
+  <div class="seg" role="group" aria-label="Layout">
+    <button data-s="proposed" aria-pressed="true">Proposed</button>
+    <button data-s="status">Status open</button>
+    <button data-s="inspector">Inspector open</button>
+    <button data-s="current">Current</button>
+  </div>
+  <label class="footnote hint"><input type="checkbox" id="cal" checked> Numbered notes</label>
+</div>
+<div class="desk"><div class="win show-proposed" id="win">
+  <div class="wcap"><span>&#x2014;</span><span>&#x25A2;</span><span>&#x2715;</span></div>
+
+  <!-- PROPOSED -->
+  <div class="v proposed"><div class="p-grid">
+    <aside class="side glass">
+      <div class="hd"><img src="/_blob/b457a2560e230673e4814b2f1e58c0f4" alt=""><span class="title-3">Jarvis</span><span class="sp"></span><span class="ibtn clear glass" title="New chat (Ctrl+N)"><i class="ic">&#xE70F;</i></span></div>
+      <div class="sseg clear glass footnote"><span class="sel">Freeform</span><span>Workspace</span></div>
+      <div class="search body"><i class="ic">&#xE721;</i>Search chats</div>
+      <div class="gh footnote">Today</div>
+      <div class="row sel body"><i class="ic">&#xE8BD;</i><span class="t">Design system overhaul</span></div>
+      <div class="row hover body"><i class="ic">&#xE8BD;</i><span class="t">Open VS Code on the repo</span><i class="ic more">&#xE712;</i></div>
+      <div class="row body"><i class="ic">&#xE8BD;</i><span class="t">Do you know that Bleach…</span></div>
+      <div class="gh footnote">Yesterday</div>
+      <div class="row body"><i class="ic">&#xE8BD;</i><span class="t">Governor log review</span></div>
+      <div class="row body"><i class="ic">&#xE8BD;</i><span class="t">Glass slider tuning</span></div>
+      <div class="row body"><i class="ic">&#xE8BD;</i><span class="t">hello</span></div>
+      <div class="foot"><div class="row body"><i class="ic">&#xE713;</i><span class="t">Settings</span><span class="caption" style="color:var(--label-tertiary)">Ctrl+,</span></div></div>
+    </aside>
+
+    <section class="main">
+      <div class="tb">
+        <span class="cap clear glass"><span class="ibtn" title="Hide sidebar"><i class="ic">&#xE700;</i></span></span>
+        <span class="sp"></span>
+        <span class="status clear glass" id="statusPill" title="Model and hardware"><i class="ic dot">&#xE73E;</i><span class="footnote">Qwen3.5 9B</span><span class="data" style="color:var(--label-secondary)">5.0 GB</span><i class="ic ch">&#xE70D;</i></span>
+        <span class="cap clear glass">
+          <span class="ibtn" title="Ephemeral chat: nothing is saved"><i class="ic">&#xED1A;</i></span>
+          <span class="ibtn" title="Open the HUD (Ctrl+Shift+J)"><i class="ic">&#xE8A7;</i></span>
+          <span class="ibtn" id="inspBtn" title="Inspector"><i class="ic">&#xE90D;</i></span>
+        </span>
+      </div>
+
+      <div class="surface glass thick">
+        <div class="scroll"><div class="col">
+          <div class="chat-title"><span class="headline">Design system overhaul</span><span class="footnote">Freeform · 14 messages</span></div>
+          <div class="u"><div class="message">Why isn't the app starting after the theme change?</div></div>
+          <div class="a"><img src="/_blob/b457a2560e230673e4814b2f1e58c0f4" alt=""><div>
+            <div class="step footnote"><i class="ic ok">&#xE73E;</i><span class="t">Read jarvis-app-crash.log</span><span class="data">0.2 s</span><i class="ic" style="font-size:10px">&#xE76C;</i></div>
+            <div class="step footnote"><i class="ic ok">&#xE73E;</i><span class="t">Searched JarvisTheme.cs</span><span class="data">3 matches</span><i class="ic" style="font-size:10px">&#xE76C;</i></div>
+            <p class="message" style="margin-top:10px">The Dark and Default theme keys point at the same dictionary, and WinUI refuses one dictionary under two keys. Giving <code>Default</code> its own copy fixes it.</p>
+            <div class="conf"><div class="h headline"><i class="ic">&#xE7BA;</i>Needs your approval</div><div class="d footnote">Run <code>Start Jarvis.bat -Build</code> to rebuild and relaunch.</div><div class="btns"><span class="pill accent">Approve</span><span class="pill plain">Deny</span></div></div>
+            <div class="data meta">main · 412 tok · 38 tok/s · 1.2 s</div>
+          </div></div>
+        </div></div>
+        <div class="cmp">
+          <div class="box">
+            <span class="ibtn" title="Attach"><i class="ic">&#xE710;</i></span>
+            <span class="ph message">Message Jarvis</span>
+            <span class="ibtn" title="Talk (hold Space)"><i class="ic">&#xE720;</i></span>
+            <span class="send" title="Send (Enter)"><i class="ic">&#xE74A;</i></span>
+          </div>
+          <div class="under caption">Runs on this PC · nothing leaves it</div>
+        </div>
+      </div>
+
+      <div class="pop glass thick" id="pop">
+        <div style="display:flex;align-items:center;gap:8px"><i class="ic" style="color:var(--status-success)">&#xE73E;</i><span class="headline">Qwen3.5 9B</span><span class="footnote" style="margin-left:auto;color:var(--label-secondary)">main</span></div>
+        <div class="footnote" style="color:var(--label-secondary);margin-top:2px">IQ3_XXS · 32k context · sees images</div>
+        <div class="m"><span class="footnote">VRAM</span><span class="data">5.0 / 8.0 GB</span></div><div class="meter"><i style="width:62%"></i></div>
+        <div class="m"><span class="footnote">GPU</span><span class="data">12%</span></div><div class="meter"><i style="width:12%"></i></div>
+        <div class="sw"><div><div class="body">Governor</div><div class="footnote">Unloads the model when a game or render needs the GPU</div></div><span class="tog"></span></div>
+        <div class="sw"><div><div class="body">Fast model</div><div class="footnote">MiniCPM5 2B · idle</div></div><span class="data" style="color:var(--label-secondary)">1.6 GB</span></div>
+        <div class="acts"><span class="pill plain">Free VRAM</span><span class="pill plain">Models…</span></div>
+      </div>
+    </section>
+
+    <aside class="insp glass">
+      <div class="ih"><span class="headline">Inspector</span><span style="flex:1"></span><span class="ibtn" title="Close"><i class="ic" style="font-size:12px">&#xE711;</i></span></div>
+      <div class="tabs footnote"><span class="sel">Artifacts</span><span>Files</span><span>Reasoning</span><span>Context</span><span>Activity</span></div>
+      <div class="file"><i class="ic" style="color:var(--accent)">&#xE943;</i><div><div class="body-emphasis">JarvisTheme.cs</div><div class="footnote">Version 3 · edited just now</div></div></div>
+<pre><span class="k">public static void</span> Install(Application app)
+{
+    _dark    = Build(JarvisPalette.Dark, <span class="s">"jarvis-mark.svg"</span>);
+    _default = Build(JarvisPalette.Dark, <span class="s">"jarvis-mark.svg"</span>);
+    _light   = Build(JarvisPalette.Light,
+                     <span class="s">"jarvis-mark-on-light.svg"</span>);
+    <span class="c">// WinUI refuses one dictionary</span>
+    <span class="c">// under two keys.</span>
+    themes.ThemeDictionaries[<span class="s">"Default"</span>] = _default;
+}</pre>
+    </aside>
+  </div>
+  <span class="callout" style="left:20px;top:100px">1</span>
+  <span class="callout" style="left:292px;top:12px">2</span>
+  <span class="callout" style="left:788px;top:12px">3</span>
+  <span class="callout" style="left:300px;top:150px">4</span>
+  <span class="callout" style="left:330px;top:350px">5</span>
+  <span class="callout" style="left:330px;top:655px">6</span>
+  </div>
+
+  <!-- CURRENT -->
+  <div class="v current">
+    <div class="c-title footnote"><img src="/_blob/b457a2560e230673e4814b2f1e58c0f4" alt="" style="width:16px">Jarvis</div>
+    <div class="c-grid">
+      <aside class="c-side glass">
+        <div class="hd"><img src="/_blob/b457a2560e230673e4814b2f1e58c0f4" alt=""><span class="title-3">Jarvis</span></div>
+        <div class="sseg clear glass footnote" style="margin:0"><span class="sel">Freeform</span><span>Workspace</span></div>
+        <div class="c-cap accent headline">New chat</div>
+        <div class="body-emphasis" style="color:var(--label-secondary);padding:4px 2px 0">Freeform sessions</div>
+        <div class="c-sess clear glass body">Design system overhaul<i class="ic" style="font-size:12px">&#xE711;</i></div>
+        <div class="c-sess clear glass body">open vscode<i class="ic" style="font-size:12px">&#xE711;</i></div>
+        <div class="c-sess clear glass body">Do you know that Bleach…<i class="ic" style="font-size:12px">&#xE711;</i></div>
+        <div class="c-sess clear glass body">hello<i class="ic" style="font-size:12px">&#xE711;</i></div>
+        <div style="margin-top:auto;display:flex;flex-direction:column;gap:10px"><div class="c-cap clear glass headline">Free VRAM</div><div class="c-cap clear glass headline">Settings</div></div>
+      </aside>
+      <section class="c-main">
+        <div class="c-head glass"><span class="headline">Freeform</span><span class="sp"></span><span class="c-ok footnote"><i class="ic" style="font-size:12px">&#xE73E;</i>Online</span><span class="c-cap clear glass headline" style="height:36px;padding:0 14px">HUD</span><span class="c-lbl footnote">Ephemeral<span class="tog off"></span></span><span class="c-lbl footnote">Governor<span class="tog"></span></span><span class="c-lbl footnote">Mic<span class="tog off"></span></span><span class="c-cap clear glass headline" style="height:36px;padding:0 14px">Panel</span></div>
+        <div class="c-chat glass">
+          <div class="c-u"><div class="message">Why isn't the app starting after the theme change?</div></div>
+          <div class="c-a glass message" style="--t:.3">The Dark and Default theme keys point at the same dictionary, and WinUI refuses one dictionary under two keys. Giving <code>Default</code> its own copy fixes it. Text runs the full width of the column however wide the window is, so long answers make for long lines.</div>
+        </div>
+        <div class="c-comp"><span class="ibtn"><i class="ic">&#xE723;</i></span><div class="f clear glass message">Message Jarvis...</div><span class="c-cap accent headline" style="width:100px">Send</span></div>
+      </section>
+    </div>
+  </div>
+</div></div>
+<script>
+(function(){
+  var win=document.getElementById('win');
+  var btns=document.querySelectorAll('.seg button');
+  function set(s){
+    btns.forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.s===s));});
+    win.classList.toggle('show-current',s==='current');
+    win.classList.toggle('show-proposed',s!=='current');
+    win.classList.toggle('status-open',s==='status');
+    win.classList.toggle('inspector',s==='inspector');
+  }
+  btns.forEach(function(b){b.addEventListener('click',function(){set(b.dataset.s);});});
+  document.getElementById('statusPill').addEventListener('click',function(){set(win.classList.contains('status-open')?'proposed':'status');});
+  document.getElementById('inspBtn').addEventListener('click',function(){set(win.classList.contains('inspector')?'proposed':'inspector');});
+  document.getElementById('cal').addEventListener('change',function(e){win.classList.toggle('nocallouts',!e.target.checked);});
+})();
+</script>
+</body></html>

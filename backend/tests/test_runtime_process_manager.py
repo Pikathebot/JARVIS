@@ -421,7 +421,7 @@ def _budget_pm(root, headroom, announcements=None):
     return pm
 
 
-async def _launch_and_capture_cmds(pm, model_kind, children=None):
+async def _launch_and_capture_cmds(pm, model_kind, children=None, *, candidate=None):
     """Spawn with mock children (alive by default) and return every argv that was tried."""
     alive = MagicMock(); alive.poll = MagicMock(return_value=None)
     alive.stdout = None; alive.stderr = None; alive.pid = 4242
@@ -432,7 +432,7 @@ async def _launch_and_capture_cmds(pm, model_kind, children=None):
 
     with patch.object(pm, "health_check", side_effect=healthy), \
          patch("subprocess.Popen", side_effect=children or [alive]) as mock_spawn:
-        assert await pm.ensure_running(model_kind=model_kind) is True
+        assert await pm.ensure_running(model_kind=model_kind, candidate=candidate) is True
     return [call.args[0] for call in mock_spawn.call_args_list]
 
 
@@ -504,6 +504,16 @@ async def test_ladder_halves_context_before_changing_model(budget_catalog):
     assert pm.launch_adjustment["step"] == "reduced_context"
     assert pm.launch_adjustment["requested_ctx"] == 32768
     assert [a["step"] for a in announced] == ["reduced_context"]
+
+
+@pytest.mark.asyncio
+async def test_candidate_activation_cannot_substitute_the_fast_file(budget_catalog):
+    pm = _budget_pm(budget_catalog, {"mb": 700.0})
+    candidate, _ = pm.resolve_model_path("main")
+    commands = await _launch_and_capture_cmds(pm, "main", candidate=candidate)
+    assert len(commands) == 1
+    assert pm.served_model == candidate
+    assert pm.launch_adjustment["step"] == "reduced_context"
 
 
 @pytest.mark.asyncio
@@ -737,5 +747,23 @@ def test_enable_thinking_goes_out_as_reasoning_not_in_the_cli_kwargs(budget_cata
     assert "--chat-template-kwargs" not in cmd and cmd[cmd.index("--reasoning") + 1] == "on"
     monkeypatch.setattr(settings, "llama_chat_template_kwargs", '{"enable_thinking":false,"reasoning_effort":"low"}')
     cmd = pm._build_cmd(Path("llama-server.exe"), main, "main", 32768, None)
-    assert cmd[cmd.index("--chat-template-kwargs") + 1] == '{"reasoning_effort": "low"}'
+    assert "--chat-template-kwargs" not in cmd  # Qwen supports only the toggle
     assert cmd[cmd.index("--reasoning") + 1] == "off"
+
+
+@pytest.mark.parametrize("support", ["effort", "toggle", "none"])
+def test_launch_controls_follow_the_actual_file(budget_catalog, monkeypatch, support):
+    from app.config import settings
+
+    pm = _budget_pm(budget_catalog, {"mb": None})
+    fast, _ = pm.resolve_model_path("fast")
+    monkeypatch.setattr(settings, "llama_reasoning_by_model", {"Qwen": "effort", fast.name: support})
+    monkeypatch.setattr(settings, "llama_reasoning_budget", 1024)
+    monkeypatch.setattr(settings, "llama_chat_template_kwargs",
+                        '{"enable_thinking":true,"reasoning_effort":"low","other":1}')
+    cmd = pm._build_cmd(Path("llama-server.exe"), fast, "main", 16384, None)
+    kwargs = cmd[cmd.index("--chat-template-kwargs") + 1]
+    assert '"other": 1' in kwargs
+    assert ("reasoning_effort" in kwargs) == (support == "effort")
+    assert ("--reasoning" in cmd) == (support != "none")
+    assert ("--reasoning-budget" in cmd) == (support != "none")

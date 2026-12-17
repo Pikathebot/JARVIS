@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import subprocess
@@ -37,20 +38,33 @@ def _vram_used_mb() -> Optional[float]:
 REASONING_BUDGET_MESSAGE = " That's enough thinking; time to answer the user or make the call it needs."
 
 
-def _reasoning_flag_from_kwargs(kwargs_json: Optional[str]) -> Optional[str]:
-    """Extracts an `enable_thinking` bool out of a chat-template-kwargs JSON string and maps it to
-    llama-server's `--reasoning on|off` flag. Returns None (leave --reasoning unset, i.e. 'auto')
-    when there's nothing to parse or no such key -- never raises on malformed JSON."""
-    if not kwargs_json:
-        return None
+def _model_key(name: str, table: dict) -> Optional[str]:
+    return max((k for k in table if k and k.lower() in name.lower()), key=len, default=None)
+
+
+def model_capabilities(name: str) -> dict[str, Any]:
+    """Describe supported template keys separately from the slot's launch defaults."""
+    table = settings.llama_reasoning_by_model
+    reasoning = table.get(_model_key(name, table), "unknown")
+    quant = re.search(r"(?:^|[-.])((?:I?Q\d|BF16|F16|F32)[\w_]*)(?:\.gguf|$)", name, re.I)
+    return {"reasoning": reasoning, "quantization": quant.group(1) if quant else None,
+            "sampling_key": _model_key(name, settings.llama_sampling_by_model),
+            "tools": "tested" if name.lower() == "spark-x2.6-4b-q4_k_m.gguf" else "unverified"}
+
+
+def _launch_template(kwargs_json: Optional[str], support: str) -> tuple[Optional[str], Optional[str]]:
+    """Keep explicit slot defaults for unknown templates. Strip known unsupported controls."""
     try:
-        import json
-        parsed = json.loads(kwargs_json)
-    except Exception:
-        return None
-    if not isinstance(parsed, dict) or "enable_thinking" not in parsed:
-        return None
-    return "on" if parsed["enable_thinking"] else "off"
+        parsed = json.loads(kwargs_json or "{}")
+    except ValueError:
+        return None, kwargs_json
+    if not isinstance(parsed, dict):
+        return None, kwargs_json
+    enabled = parsed.pop("enable_thinking", None)
+    if support in ("none", "toggle"):
+        parsed.pop("reasoning_effort", None)
+    flag = None if enabled is None or support == "none" else "on" if enabled else "off"
+    return flag, json.dumps(parsed) if parsed else None
 
 
 # llama-server processes that are ours but not the chat model -- the image captioner sidecar --
@@ -395,7 +409,7 @@ class RuntimeProcessManager:
             lines = list(self._recent_output)[-limit:]
         return "\n".join(lines)
 
-    async def ensure_running(self, model_kind: str = "main") -> bool:
+    async def ensure_running(self, model_kind: str = "main", *, candidate: Optional[Path] = None) -> bool:
         """
         Ensure llama-server is online with the requested model_kind.
         If unhealthy or missing, spawn the process and wait for ready state.
@@ -411,7 +425,15 @@ class RuntimeProcessManager:
         async with self._lock:
             # 1. If health check passes
             if await self.health_check(timeout=2.0):
-                if self._current_model_kind in (alias, model_kind) or self._current_model_kind is None:
+                if candidate is not None:
+                    if self._process is None or self._process.poll() is not None:
+                        raise RuntimeError("Another server owns the model port. Close it before switching.")
+                    if self._current_model_kind == model_kind and self.served_model == candidate:
+                        return True
+                    if await self.is_processing():
+                        raise RuntimeError("Wait for the current reply to finish before switching models.")
+                    resolved_model = candidate
+                elif self._current_model_kind in (alias, model_kind) or self._current_model_kind is None:
                     self._current_model_kind = model_kind
                     # Invariant: _externally_managed must be True ONLY if the server was discovered
                     # already running externally. If Jarvis spawned self._process, it remains False.
@@ -444,6 +466,8 @@ class RuntimeProcessManager:
             # 2. Server not running or needs restart with new model. The profile is chosen now, from the
             # card as it is at this launch, and can change which file the slot resolves to.
             self._pick_profile()
+            if candidate is not None:
+                return await self._launch_with_budget(resolved_exe, candidate, model_kind, alias, candidate_only=True)
             resolved_model, alias = self.resolve_model_path(model_kind)
             return await self._launch_with_budget(resolved_exe, resolved_model, model_kind, alias)
 
@@ -555,11 +579,8 @@ class RuntimeProcessManager:
         )
         # --reasoning below carries enable_thinking: b13145 warns that setting it through
         # --chat-template-kwargs is deprecated, so the flag only goes out with any other keys.
-        reasoning_flag = _reasoning_flag_from_kwargs(kwargs_for_alias)
-        cli_kwargs = kwargs_for_alias
-        if reasoning_flag is not None:
-            other = {k: v for k, v in json.loads(kwargs_for_alias).items() if k != "enable_thinking"}
-            cli_kwargs = json.dumps(other) if other else None
+        support = model_capabilities(model.name)["reasoning"]
+        reasoning_flag, cli_kwargs = _launch_template(kwargs_for_alias, support)
         if cli_kwargs:
             cmd.extend(["--chat-template-kwargs", cli_kwargs])
 
@@ -567,7 +588,7 @@ class RuntimeProcessManager:
         # enable_thinking value so .env stays the single place this is configured.
         if reasoning_flag is not None:
             cmd.extend(["--reasoning", reasoning_flag])
-        if reasoning_flag != "off" and settings.llama_reasoning_budget > 0:
+        if support != "none" and reasoning_flag != "off" and settings.llama_reasoning_budget > 0:
             # Thinking stops here and the model is told to answer: on 2026-10-24 a looping think ran
             # 8,192 tokens (the whole reply cap) with no answer. The orchestrator's LoopWatch catches
             # most loops sooner; this is the hard stop.
@@ -660,6 +681,7 @@ class RuntimeProcessManager:
         resolved_model: Path,
         model_kind: str,
         alias: str,
+        *, candidate_only: bool = False,
     ) -> bool:
         """
         Walk the ladder: skip a rung whose estimated cost exceeds what the card can give (when
@@ -674,6 +696,9 @@ class RuntimeProcessManager:
         except Exception as exc:
             logger.debug("Could not release the GPU image captioner: %s", exc)
         rungs = self._launch_rungs(resolved_model, alias)
+        if candidate_only:
+            # Trying a file must never silently promote it on the strength of a different model.
+            rungs = [rung for rung in rungs if rung["model"] == resolved_model]
         requested = rungs[0]
         last_error: Optional[Exception] = None
         for index, rung in enumerate(rungs):

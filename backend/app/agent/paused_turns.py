@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from app.agent.paper_evidence import Paper
 from app.agent.taint import PARK_SECONDS
 
 
@@ -46,7 +47,11 @@ class ParkedTurn:
     claim_checked: bool
     tainted_by: Optional[str]
     review_progress: Any = None
+    table_totals: list[dict] = field(default_factory=list)
+    quote_sources: list[str] = field(default_factory=list)
+    papers: dict[str, Paper] = field(default_factory=dict)
     expires_at: float = field(default_factory=lambda: time.monotonic() + PARK_SECONDS)
+    auto_budget: bool = False
 
 
 _lock = threading.Lock()

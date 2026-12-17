@@ -629,28 +629,52 @@ def _schedule(site: str, contest: str, session_id: Optional[str]) -> str:
         return "Error: schedule needs contest (its id from the contests list, or some words of its name)."
     found, failed = upcoming_contests(site, CONTESTS_MAX_DAYS)
     exact = [c for c in found if c.key.lower() == words]
-    hits = exact or [c for c in found if all(w in f"{c.title} {c.site}".lower() for w in words.split())]
+    if words == "next" and site:
+        hits = [c for c in found if c.start == found[0].start]
+    else:
+        hits = exact or [c for c in found if all(w in f"{c.title} {c.site}".lower() for w in words.split())]
     if not hits:
         return (f"Error: no upcoming contest matches '{contest}'. List them first with action 'contests'."
                 + (" Couldn't read: " + "; ".join(failed) + "." if failed else ""))
     if len(hits) > 1:
         return ("Error: that matches more than one contest; use an id: "
                 + "; ".join(f"{c.key} ({_SITE_NAMES[c.site]}: {c.title}, {c.start:%a %d %b %H:%M})" for c in hits[:6]) + ".")
-    c = hits[0]
-    from app.agent.tools.calendar_events import calendar
-    from app.agent.tools.reminders import remind_me
+    # Keep the reminder check and creation together across concurrent retries.
+    from app.agent.tools.calendar_events import LOCK
+    with LOCK:
+        return _save_contest(hits[0], session_id)
 
-    title = f"{_SITE_NAMES[c.site]}: {c.title}"
+
+def _save_contest(c: Contest, session_id: Optional[str]) -> str:
+    from app.agent.tools.calendar_events import calendar, load
+    from app.agent.tools.reminders import _scheduler, remind_me
+
+    name = " ".join(c.title.split())
+    title = f"{_SITE_NAMES[c.site]}: {name}"
     added = calendar(action="add", title=title, when=f"{c.start:%Y-%m-%d %H:%M}", duration=f"{max(1, c.minutes)}m", session_id=session_id)
     if added.startswith(("Error", "Not saved")):
         return added
-    if added.startswith("Already"):
-        return f"{added} (No second reminder was set.)"
-    remind_at = c.start - REMINDER_LEAD
+    end = c.start + timedelta(minutes=max(1, c.minutes))
+    if not any(not e.get("deleted") and e.get("title") == title and e.get("start") == f"{c.start:%Y-%m-%dT%H:%M}"
+               and e.get("end") == f"{end:%Y-%m-%dT%H:%M}" for e in load()["events"]):
+        return "Error: I couldn't verify the calendar entry. No reminder was set."
+    remind_at = (c.start - REMINDER_LEAD).replace(second=0, microsecond=0)
     if remind_at <= datetime.now():
         return f"{added} It starts too soon for a reminder."
-    reminder = remind_me(text=f"{c.title} starts in {int(REMINDER_LEAD.total_seconds() // 60)} minutes",
-                         when=f"{remind_at:%Y-%m-%d %H:%M}")
+    message = f"{name} starts in {int(REMINDER_LEAD.total_seconds() // 60)} minutes"
+    def scheduled():
+        return any(r.reminder and r.enabled and r.at == f"{remind_at:%Y-%m-%dT%H:%M}" and r.message == message
+                   for r in _scheduler().list())
+
+    try:
+        if scheduled():
+            return f"{added} Reminder already set for {remind_at:%a %d %b %H:%M}. No second reminder was set."
+        reminder = remind_me(text=message, when=f"{remind_at:%Y-%m-%d %H:%M}")
+        if not scheduled():
+            return f"{added} I couldn't verify the 15-minute reminder."
+    except Exception:
+        logger.exception("Could not confirm contest reminder")
+        return f"{added} I couldn't verify the 15-minute reminder."
     return f"{added} {reminder}"
 
 

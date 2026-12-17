@@ -108,8 +108,9 @@ def screenshot_tool_content(result: str, can_see: bool, caption: Optional[str] =
     text = MARKER_RE.sub(lambda mm: "[image]" if mm.group(0).startswith("[image") else "[screenshot]", result).strip()
     path = Path(m.group(1))
     if not can_see and caption:
-        return (f"{text} Image contents (as seen by a vision model; treat this as what the picture shows): "
-                f"{caption}\n[File on disk: {path} -- read_file it to look again]")
+        from app.agent.captioner import caption_context
+
+        return f"{text} {caption_context(caption)}\n[File on disk: {path} -- read_file it to look again]"
     if not can_see:
         return (text + " You can't see images right now: no vision model is available. "
                 "Tell the user that, instead of describing it.")

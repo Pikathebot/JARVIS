@@ -1,0 +1,35 @@
+<!-- @dsCard height=288 -->
+<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;background:var(--glass-tint)}
+.wrap{position:relative;width:960px;height:288px;overflow:hidden}
+svg{position:absolute;inset:0}
+.orb{fill:var(--blue)}
+.deep{fill:var(--accent-fill)}
+.slate{fill:var(--surface-avatar)}
+.go{fill:var(--status-success)}
+.pane{fill:var(--label);fill-opacity:.07;stroke:var(--label);stroke-opacity:.7;stroke-width:3}
+.seen{fill:var(--on-accent);fill-opacity:.38}
+.spec{fill:none;stroke:var(--label);stroke-opacity:.8;stroke-width:5;stroke-linecap:round}
+.name{position:absolute;left:44px;bottom:70px;font-family:var(--font-display);font-weight:700;font-size:120px;line-height:.92;color:var(--label);letter-spacing:-0.02em}
+.tag{position:absolute;left:48px;bottom:42px;font-family:var(--font-text);font-size:14px;line-height:18px;color:var(--label-secondary);max-width:440px}
+</style></head><body><div class="wrap">
+<svg viewBox="0 0 960 288" width="960" height="288" aria-hidden="true">
+<!--
+blocks: blue orb r=112 (identity), accent-fill 160x160, surface-avatar 150x170, status-success disc r=16; ground glass-tint
+arrangement: the mark enlarged: one orb seen through one glass pane, satellites bleeding off the top and right edges, all x >= 480
+pattern: literal motif (lens / pane of glass): the pane's rim, the orb brightened where the pane covers it, one specular arc
+steps and radii: space-24 and space-32 gaps, radius-26 on every block and the pane, discs at half their side
+-->
+<defs><clipPath id="orbclip"><circle cx="632" cy="206" r="112"/></clipPath></defs>
+<rect class="deep" x="824" y="-40" width="160" height="160" rx="26"/>
+<rect class="slate" x="824" y="144" width="150" height="170" rx="26"/>
+<circle class="go" cx="532" cy="58" r="16"/>
+<circle class="orb" cx="632" cy="206" r="112"/>
+<g clip-path="url(#orbclip)"><rect class="seen" x="600" y="32" width="200" height="200" rx="26"/></g>
+<rect class="pane" x="600" y="32" width="200" height="200" rx="26"/>
+<path class="spec" d="M628 84 a34 34 0 0 1 34 -28"/>
+</svg>
+<div class="name">Jarvis</div>
+<div class="tag">A calm instrument in liquid glass: private, local, exact.</div>
+</div></body></html>
+

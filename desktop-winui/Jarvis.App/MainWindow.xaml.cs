@@ -1325,13 +1325,16 @@ public sealed partial class MainWindow : Window
     {
         var selected = ChatViewModel.ThinkingLevel switch
         {
+            "auto" => ThinkingAutoItem,
             "off" => ThinkingOffItem,
             "low" => ThinkingLowItem,
             _ => ThinkingHighItem,
         };
         selected.IsChecked = true;
         ThinkingLabel.Text = selected.Text;
-        var description = $"Thinking effort · {selected.Text}";
+        var description = selected == ThinkingAutoItem
+            ? "Auto · Jarvis chooses Off, Low or High for each request"
+            : $"Thinking effort · {selected.Text}";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ThinkingButton, description);
         ToolTipService.SetToolTip(ThinkingButton, description);
     }

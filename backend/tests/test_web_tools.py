@@ -104,6 +104,35 @@ def _fake_page(html, content_type="text/html; charset=utf-8"):
     return stack
 
 
+def test_arxiv_feed_keeps_metadata_attached_to_its_own_entry():
+    from app.agent.paper_evidence import read_papers
+
+    feed = """<feed xmlns="http://www.w3.org/2005/Atom">
+        <entry><id>http://arxiv.org/abs/2401.11111v1</id>
+        <title>First &amp; Foremost</title><published>2024-01-01T12:00:00Z</published>
+        <author><name>A. First</name></author><author><name>B. Second</name></author>
+        <summary>We compare two ways of evaluating
+        retrieval with a held-out dataset. See http://arxiv.org/abs/2401.99999.</summary></entry>
+        <entry><id>https://arxiv.org/abs/2502.22222v2</id><title>Later Study</title>
+        <author><name>C. Third</name></author></entry></feed>"""
+    with _fake_page(feed, "application/atom+xml; charset=UTF-8"):
+        result = fetch_url("https://export.arxiv.org/api/query?search_query=all:test")
+    papers = read_papers(result)
+    assert list(papers) == ["2401.11111", "2502.22222"]
+    first, second = papers.values()
+    assert first.title == "First & Foremost" and first.authors == "A. First, B. Second"
+    assert first.year == "2024" and first.excerpt.endswith("held-out dataset.")
+    assert second.title == "Later Study" and second.authors == "C. Third"
+    assert not second.year and not second.excerpt
+
+
+def test_arxiv_feed_rejects_malformed_xml_and_dtd():
+    from app.agent.paper_evidence import atom_text
+
+    assert not atom_text(b"<feed>")
+    assert not atom_text(b'<!DOCTYPE feed><feed xmlns="http://www.w3.org/2005/Atom"/>')
+
+
 def test_fetch_url_lists_links_once_at_the_end():
     html = ("<html><body><article><p>Read <a href='/docs'>the docs</a> or "
             "<a href='https://other.example/x#top'>other</a>, <a href='/docs'>again</a>, "

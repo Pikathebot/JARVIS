@@ -128,13 +128,18 @@ class CallHistory:
 
     def is_duplicate(self, tool_name: str, args: dict[str, Any]) -> bool:
         """
-        True if the same (tool_name, canonicalized args) appeared in the
-        immediately preceding call within window.
+        Stop repeated reads across other reads, but a write can invalidate the earlier result.
         """
         if not self.history:
             return False
 
         canonical_args = self.canonicalize_args(args)
-        # Check if the immediately preceding call matches
+        if tool_name in {"read_file", "list_directory"}:
+            for name, prior in reversed(self.history):
+                if name not in {"read_file", "list_directory", "find_files", "grep_in_files"}:
+                    break
+                if (name, prior) == (tool_name, canonical_args):
+                    return True
+            return False
         last_tool, last_args = self.history[-1]
         return last_tool == tool_name and last_args == canonical_args

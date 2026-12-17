@@ -27,6 +27,34 @@ async def _run(provider, tmp_path, max_iterations=5):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("auto, count, expected", [(True, 1, 256), (True, 6, 256), (False, 6, None)])
+async def test_auto_drive_budget_survives_survey_completion(tmp_path, monkeypatch, auto, count, expected):
+    from app.agent.llamacpp_provider import LlamaCppProvider
+
+    requests = []
+
+    async def capture(**kwargs):
+        requests.append(kwargs)
+        for event in _text_turn("I found game folders on drive D."):
+            yield event
+
+    provider = MagicMock(spec=LlamaCppProvider)
+    provider.stream_chat = capture
+    monkeypatch.setattr(orch_mod.settings, "llama_reasoning_budget", 256)
+    history = [{"tool": "list_directory", "args": {"directory_path": f"D:/{i}" if i else "D:/"},
+                "status": "success", "result": "Games"} for i in range(count)]
+    events = [event async for event in _orch()._run_provider_stream_loop(
+        provider=provider, model="main", session_id="drive-survey", system_prompt="sys",
+        tools=[registry.list_directory], workspace_path=tmp_path, prior_tools=history,
+        conversation_messages=[{"role": "user", "content": "Find games on my drives"}],
+        thinking="high", auto_budget=auto)]
+    assert events[-1]["event"] == "done"
+    assert len(requests) == 1
+    assert requests[0].get("reasoning_budget") == expected
+    assert (requests[0]["messages"][-1]["content"] == orch_mod._DRIVE_SCAN_NOTE) == (auto and count == 1)
+
+
+@pytest.mark.asyncio
 async def test_standalone_definition_streams_even_when_a_topic_keyword_routes_to_tools(tmp_path):
     chunks = ["A GPU", " is a processor."]
     reply = [{"event": "text_delta", "content": chunk} for chunk in chunks]
@@ -66,7 +94,8 @@ async def test_tool_reply_waits_for_the_tool_result(tmp_path, monkeypatch, quest
 
 
 @pytest.mark.asyncio
-async def test_definition_skips_model_tool_calls_and_keeps_the_cached_tool_list(tmp_path, monkeypatch):
+@pytest.mark.parametrize("question", ["What is a GPU?", "What does GPU mean?", "And what does HTTP 403 mean?"])
+async def test_definition_skips_model_tool_calls_and_keeps_the_cached_tool_list(tmp_path, monkeypatch, question):
     from app.agent import training_log
     from app.memory.store import MemoryStore
 
@@ -87,7 +116,7 @@ async def test_definition_skips_model_tool_calls_and_keeps_the_cached_tool_list(
     orch = orch_mod.AgentOrchestrator(provider=provider, memory_store=MemoryStore(db_path=str(tmp_path / "chat.db")))
 
     definition = [event async for event in orch.run_stream(
-        "What is a GPU?", session_id="definition-guard", requested_model="main", chat_mode=ChatMode.FREEFORM)]
+        question, session_id="definition-guard", requested_model="main", chat_mode=ChatMode.FREEFORM)]
     assert not executed
     assert not {"tool_draft", "tool_start", "tool_end"} & {event["event"] for event in definition}
     assert definition[-1]["data"]["response"] == "A GPU is a processor."
@@ -100,6 +129,33 @@ async def test_definition_skips_model_tool_calls_and_keeps_the_cached_tool_list(
     assert status[-1]["data"]["tools_used"][0]["status"] == "success"
     assert provider.calls[2]["tools"] == provider.calls[0]["tools"]
     assert provider.calls[2]["messages"][0] == initial[0]
+
+
+@pytest.mark.asyncio
+async def test_recap_retry_preserves_question_without_allowing_action_claim(tmp_path):
+    question = "What did we discuss last?"
+    provider = ScriptedProvider([_text_turn("I ran the web guides and recommended a build."),
+                                 _text_turn("We discussed Wuchang builds.")])
+    events = [ev async for ev in _orch()._run_provider_stream_loop(
+        provider=provider, session_id="recap", model="main", system_prompt="sys",
+        tools=[registry.read_file], workspace_path=tmp_path,
+        conversation_messages=[{"role": "user", "content": question}])]
+    assert question in provider.calls[1]["messages"][-1]["content"]
+    assert events[-1]["data"]["response"] == "We discussed Wuchang builds."
+
+
+@pytest.mark.asyncio
+async def test_definition_claim_retry_still_asks_for_the_definition(tmp_path):
+    question = "What does HTTP 404 mean?"
+    provider = ScriptedProvider([_text_turn("The resource has been moved or deleted."),
+                                 _text_turn("HTTP 404 means Not Found.")])
+    events = [ev async for ev in _orch()._run_provider_stream_loop(
+        provider=provider, session_id="definition-claim", model="main", system_prompt="sys",
+        tools=[registry.read_file], workspace_path=tmp_path, definition_only=True,
+        conversation_messages=[{"role": "user", "content": question}])]
+    assert question in provider.calls[1]["messages"][-1]["content"]
+    assert events[-1]["data"]["response"] == "HTTP 404 means Not Found."
+    assert not any(ev["event"] == "tool_start" for ev in events)
 
 
 @pytest.mark.parametrize(("message", "args", "status", "expected"), [

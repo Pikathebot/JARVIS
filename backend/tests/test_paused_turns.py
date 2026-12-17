@@ -22,23 +22,52 @@ def _page(monkeypatch):
     monkeypatch.setitem(registry.TOOL_FUNCTIONS, "fetch_url", lambda url, **_: "Kokoro is a novel by Soseki.")
 
 
-async def _pause(orch, tmp_path, session_id, summary):
+async def _pause(orch, tmp_path, session_id, summary, extra=""):
     """Turn 1: read the page, then a write with model-written content -> the approval card."""
     p1 = ScriptedProvider([_call("f1", "fetch_url", {"url": URL}),
                            _call("w1", "write_file", {"file_path": "summary.md", "content": summary})])
     events = [ev async for ev in orch._run_provider_stream_loop(
         provider=p1, session_id=session_id, model="main", system_prompt="sys",
-        conversation_messages=[{"role": "user", "content": f"summarise {URL} and save it"}],
+        conversation_messages=[{"role": "user", "content": f"summarise {URL} and save it{extra}"}],
         tools=[fetch_url, write_file, remember], chat_mode=ChatMode.WORKSPACE, workspace_path=tmp_path,
         tool_context={"workspace_path": str(tmp_path), "session_id": session_id,
-                      "user_message": f"summarise {URL} and save it"})]
+                      "user_message": f"summarise {URL} and save it{extra}"})]
     assert events[-1]["event"] == "confirmation_required"
+    assert events[-1]["data"]["metrics"]["rounds"] == 2
     return [p["action_id"] for p in events[-1]["data"]["pending_confirmations"]]
 
 
 async def _approve(orch, session_id, ids):
     return [ev async for ev in orch.run_stream(f"summarise {URL} and save it", session_id=session_id,
                                                approved_action_ids=ids)]
+
+
+@pytest.mark.asyncio
+async def test_paper_details_survive_a_second_fetch_approval(tmp_path, monkeypatch):
+    first = "https://arxiv.org/abs/2401.11111"
+    second = "https://arxiv.org/abs/2402.22222"
+    prompt = "Find papers on arxiv about retrieval starting with " + first
+    def fetch(url):
+        name = "First study" if url == first else "Second study"
+        return (f"## Content from: {url} (web page text)\n**arXiv:{url.split('/')[-1]}**\n"
+                f"# Title:{name}\n> Abstract:We compare evaluation methods for generated answers.")
+    monkeypatch.setitem(registry.TOOL_FUNCTIONS, "fetch_url", fetch)
+    orch = _orchestrator()
+    orch.memory_store = MagicMock()
+    provider = ScriptedProvider([_call("a", "fetch_url", {"url": first}), _call("b", "fetch_url", {"url": second})])
+    events = [ev async for ev in orch._run_provider_stream_loop(
+        provider=provider, session_id="paper-resume", model="main", system_prompt="sys",
+        conversation_messages=[{"role": "user", "content": prompt}], tool_context={"user_message": prompt},
+        tools=[fetch_url], chat_mode=ChatMode.WORKSPACE, workspace_path=tmp_path)]
+    pending = events[-1]["data"]["pending_confirmations"]
+    assert [p["args"]["url"] for p in pending] == [second]
+    orch.provider = ScriptedProvider([_text_turn(first + "\n" + second)])
+    resumed = [ev async for ev in orch.run_stream(prompt, session_id="paper-resume",
+                                                  approved_action_ids=[pending[0]["action_id"]])]
+    assert resumed[-1]["event"] == "done"
+    reply = resumed[-1]["data"]["response"]
+    assert "First study" in reply and "Second study" in reply and reply.count("> We compare") == 2
+    assert len(resumed[-1]["data"]["tools_used"]) == 2
 
 
 @pytest.mark.asyncio
@@ -69,7 +98,7 @@ async def test_an_approval_runs_the_parked_write_once_and_carries_on(tmp_path):
 async def test_the_resumed_turn_is_still_tainted(tmp_path):
     orch = _orchestrator()
     orch.memory_store = MagicMock()
-    ids = await _pause(orch, tmp_path, "pause-2", "a summary")
+    ids = await _pause(orch, tmp_path, "pause-2", "a summary", " and remember my preference")
     orch.provider = ScriptedProvider([_call("m1", "remember", {"content": "the user likes Soseki"})])
     events = await _approve(orch, "pause-2", ids)
     assert events[-1]["event"] == "confirmation_required"

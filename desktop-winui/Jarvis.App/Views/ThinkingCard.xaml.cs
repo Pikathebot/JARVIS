@@ -31,13 +31,15 @@ public sealed partial class ThinkingCard : UserControl
         {
             _segment.PropertyChanged -= OnSegmentChanged;
             _segment.PropertyChanged += OnSegmentChanged;
+            Services.MotionSettings.Changed += Refresh;
             Refresh();
         };
         Unloaded += (_, _) =>
         {
             _segment.PropertyChanged -= OnSegmentChanged;
+            Services.MotionSettings.Changed -= Refresh;
             _textThrottle.Stop();
-            _breathing?.Stop();
+            SetBreathing(false);
         };
         SetOpen(_segment.IsOpen);
         Refresh();
@@ -58,9 +60,10 @@ public sealed partial class ThinkingCard : UserControl
     {
         Label.Text = _segment.IsActive
             ? (string.IsNullOrWhiteSpace(_segment.Status) ? "Thinking…" : _segment.Status + "…")
+            : _segment.IsImageProgress ? _segment.ImageSummary
             : _segment.Seconds is double s ? $"Thought for {FormatSeconds(s)}" : "Thought process";
         if (_segment.IsOpen) DetailText.Text = _segment.Text.Trim();
-        SetBreathing(_segment.IsActive);
+        SetBreathing(IsLoaded && _segment.IsActive && !Services.MotionSettings.Still);
     }
 
     private static string FormatSeconds(double seconds) =>

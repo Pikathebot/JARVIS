@@ -1,0 +1,171 @@
+<!-- @dsCard group="Remote" height=1420 subtitle="Phone and iPad app: chat, voice, approval, status sheet, pairing" -->
+<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;font-family:var(--font-touch,system-ui,sans-serif);color:var(--label)}
+.desk{position:relative;background:#2b3444;padding:24px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:24px}
+.row{display:flex;gap:24px;flex-wrap:wrap;justify-content:center}
+.lbl{font:12px/16px var(--font-small);color:#ffffffb3;text-align:center;margin-top:6px}
+.dev{position:relative;overflow:hidden;background:var(--glass-tint);border-radius:36px;box-shadow:0 0 0 8px #11141a,0 12px 40px rgba(0,0,0,.4)}
+.phone{width:360px;height:720px}
+.ipad{width:880px;height:560px;border-radius:24px}
+.glass{background:color-mix(in srgb,var(--glass-tint) calc(var(--t,.2)*100%),transparent);backdrop-filter:blur(var(--f,10px)) saturate(1.3);-webkit-backdrop-filter:blur(var(--f,10px)) saturate(1.3);box-shadow:inset 0 0 0 1px var(--outline),inset 0 1px 0 rgba(255,255,255,.18)}
+.reg{--t:.55;--f:10px}.thick{--t:.85;--f:36px}
+[data-theme="light"] .reg{--t:.8}[data-theme="light"] .thick{--t:.92}
+[data-theme="high-contrast"] .reg{--t:.9}[data-theme="high-contrast"] .thick{--t:.95}
+svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+svg.s{width:16px;height:16px}
+.top{position:absolute;left:0;right:0;top:0;height:52px;padding-top:24px;display:flex;align-items:center;justify-content:center;z-index:2}
+.top .side{position:absolute;left:8px;bottom:4px;width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:var(--label)}
+.pill{height:36px;padding:0 14px;border-radius:var(--radius-pill);display:inline-flex;align-items:center;gap:6px}
+.pill .data{color:var(--label-secondary);font-variant-numeric:tabular-nums}
+.scroll{position:absolute;inset:0;padding:92px 16px 130px;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+.mark{text-align:center;color:var(--label-secondary)}
+.user{align-self:flex-end;max-width:80%;padding:10px 14px;border-radius:var(--radius-18);background:var(--accent-fill);color:var(--on-accent)}
+.asst{display:flex;gap:10px;align-items:flex-start}.asst img{width:24px;height:24px;flex:none;margin-top:2px}
+.col{display:flex;flex-direction:column;gap:6px;flex:1;min-width:0}
+.step{height:34px;box-sizing:border-box;padding:0 12px;border-radius:var(--radius-10);background:var(--fill-tertiary);display:flex;align-items:center;gap:8px;align-self:flex-start;max-width:100%}
+.step span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ok{color:var(--status-success)}.warn{color:var(--status-warning)}.err{color:var(--status-error)}
+.card{border-radius:var(--radius-14);background:color-mix(in srgb,var(--status-warning) 12%,transparent);padding:12px;display:flex;flex-direction:column;gap:6px}
+.card .hd{display:flex;gap:8px;align-items:center}
+.card .why{color:var(--label-secondary)}
+.btns{display:flex;gap:8px;margin-top:4px}
+.btn{flex:1;height:44px;border-radius:var(--radius-pill);display:flex;align-items:center;justify-content:center;font-weight:600}
+.deny{background:var(--fill-secondary);color:var(--label)}.allow{background:var(--accent-fill);color:var(--on-accent)}
+.exp{color:var(--label-secondary);font-variant-numeric:tabular-nums}
+.dock{position:absolute;left:0;right:0;bottom:0;padding:0 12px 22px;display:flex;flex-direction:column;gap:6px;z-index:2}
+.chip{align-self:flex-start;height:32px;padding:0 10px;border-radius:var(--radius-pill);display:flex;align-items:center;gap:6px;color:var(--accent-text)}
+.comp{height:44px;border-radius:var(--radius-pill);display:flex;align-items:center;padding:0 4px 0 16px;gap:8px}
+.comp .f{flex:1;color:var(--placeholder)}
+.send{width:36px;height:36px;border-radius:50%;background:var(--accent-fill);color:var(--on-accent);display:flex;align-items:center;justify-content:center}
+.cap{text-align:center;color:var(--label-tertiary)}
+.mic{width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--label-secondary);flex:none}
+.mic.rec{background:var(--accent-fill);color:var(--on-accent);box-shadow:0 0 0 6px color-mix(in srgb,var(--accent) 35%,transparent)}
+.comp .f.listen{color:var(--accent-text)}
+.scrim{position:absolute;inset:0;background:var(--scrim);z-index:3}
+.sheet{position:absolute;left:0;right:0;bottom:0;border-radius:26px 26px 0 0;padding:8px 16px 28px;z-index:4;display:flex;flex-direction:column;gap:4px}
+.grab{width:36px;height:5px;border-radius:3px;background:var(--fill-primary);align-self:center;margin-bottom:10px}
+.k{display:flex;justify-content:space-between;margin-top:10px}.k .data{font-variant-numeric:tabular-nums}
+.bar{height:6px;border-radius:3px;background:var(--meter-track);overflow:hidden;margin-top:4px}.bar i{display:block;height:100%;border-radius:3px}
+.sw{display:flex;gap:12px;align-items:center;border-top:1px solid var(--separator);margin-top:12px;padding-top:12px;min-height:44px}.sw .tx{flex:1}.sw .touch-footnote{color:var(--label-secondary)}
+.tg{width:51px;height:31px;border-radius:var(--radius-pill);position:relative;flex:none}.tg i{position:absolute;top:2px;width:27px;height:27px;border-radius:50%;background:var(--thumb);box-shadow:var(--shadow-thumb)}.off{background:var(--toggle-off)}.off i{left:2px}.on{background:var(--toggle-on)}.on i{right:2px}
+.pair{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:32px;text-align:center}
+.pair img{width:48px;height:48px}
+.pair .sub{color:var(--label-secondary)}
+.code{width:220px;height:52px;border-radius:var(--radius-14);background:var(--fill-tertiary);display:flex;align-items:center;justify-content:center;font:600 20px/24px var(--font-mono);letter-spacing:.3em;color:var(--label)}
+.pbtn{width:220px;height:44px;border-radius:var(--radius-pill);background:var(--accent-fill);color:var(--on-accent);display:flex;align-items:center;justify-content:center;font-weight:600}
+.ipad .sidebar{position:absolute;left:0;top:0;bottom:0;width:300px;padding:28px 10px 16px;box-sizing:border-box;display:flex;flex-direction:column;gap:2px;z-index:2}
+.gh{color:var(--label-secondary);padding:12px 12px 4px}
+.srow{min-height:44px;padding:0 10px;border-radius:var(--radius-10);display:flex;align-items:center;gap:10px;color:var(--label)}
+.srow svg{color:var(--label-secondary)}.srow.on{background:var(--fill-secondary)}.srow.on svg{color:var(--accent)}
+.srow span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ipad .main{position:absolute;left:300px;right:0;top:0;bottom:0}
+.ipad .scroll{padding:84px 0 120px;align-items:center}
+.ipad .scroll>*{width:min(720px,calc(100% - 48px))}
+.ipad .scroll>.user{width:auto;max-width:480px;align-self:auto;margin-left:auto;margin-right:max(24px,calc((100% - 720px)/2))}
+.ipad .dock{left:50%;transform:translateX(-50%);width:min(720px,calc(100% - 48px));padding:0 0 20px}
+.ipad .top{padding-top:16px;height:44px}
+.banner{display:flex;gap:8px;align-items:center;padding:10px 12px;border-radius:var(--radius-14);background:color-mix(in srgb,var(--status-error) 12%,transparent)}
+.banner .sub{color:var(--label-secondary)}
+</style></head><body><div class="desk">
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+<symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0013 0M12 18v2.5"/></symbol>
+<symbol id="send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+<symbol id="warn" viewBox="0 0 24 24"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17.2v.1"/></symbol>
+<symbol id="err" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M9 9l6 6M15 9l-6 6"/></symbol>
+<symbol id="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+<symbol id="add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="chat" viewBox="0 0 24 24"><path d="M5 5h14v10H10l-5 4z"/></symbol>
+<symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+<symbol id="game" viewBox="0 0 24 24"><path d="M7 8h10a4 4 0 014 4v1a3 3 0 01-5.3 1.9L14.5 14h-5l-1.2 0.9A3 3 0 013 13v-1a4 4 0 014-4z"/><path d="M8 10.5v3M6.5 12h3"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24"><path d="M12 3.5l7 2.5v5.5c0 4.3-3 7.7-7 9-4-1.3-7-4.7-7-9V6z"/></symbol>
+</defs></svg>
+
+<div class="row">
+ <div><div class="dev phone">
+  <div class="top glass reg"><div class="side"><svg class="i"><use href="#menu"/></svg></div>
+   <span class="pill glass reg touch-footnote"><svg class="i s ok"><use href="#check"/></svg>Ornith 9B <span class="data">5.3 GB</span></span></div>
+  <div class="scroll">
+   <div class="mark touch-footnote">Spotify and the volume · 21:14</div>
+   <div class="user touch-message">put some music on</div>
+   <div class="asst"><img src="/_blob/b457a2560e230673e4814b2f1e58c0f4" alt=""><div class="col">
+    <div class="step touch-footnote"><svg class="i s warn"><use href="#warn"/></svg><span>launch_app</span><span class="warn">Needs approval</span></div>
+    <div class="card">
+     <div class="hd"><svg class="i warn"><use href="#warn"/></svg><span class="touch-headline">Open Spotify?</span></div>
+     <div class="why touch-footnote">From your phone: opens an app on your PC, and you can't see the screen from here.</div>
+     <div class="btns touch-body"><span class="btn deny">Deny</span><span class="btn allow">Allow</span></div>
+     <div class="exp data">Expires in 72 s</div>
+    </div>
+   </div></div>
+   <div class="user touch-message">and set the volume to 30</div>
+   <div class="asst"><img src="/_blob/b457a2560e230673e4814b2f1e58c0f4" alt=""><div class="col">
+    <div class="step touch-footnote"><svg class="i s ok"><use href="#check"/></svg><span>set_volume</span><span class="ok">Done</span></div>
+    <span class="touch-message">Volume's at 30.</span></div></div>
+  </div>
+  <div class="dock">
+   <div class="chip touch-footnote"><svg class="i s"><use href="#add"/></svg>New topic</div>
+   <div class="comp glass reg"><span class="f touch-message">Message Jarvis</span><span class="mic"><svg class="i"><use href="#mic"/></svg></span><span class="send"><svg class="i"><use href="#send"/></svg></span></div>
+   <div class="cap touch-caption">Runs on your PC · risky steps ask here first</div>
+  </div>
+ </div><div class="lbl">Phone · chat with an approval card</div></div>
+
+ <div><div class="dev phone">
+  <div class="top glass reg"><div class="side"><svg class="i"><use href="#menu"/></svg></div>
+   <span class="pill glass reg touch-footnote"><svg class="i s ok"><use href="#check"/></svg>Ornith 9B <span class="data">5.3 GB</span></span></div>
+  <div class="scroll">
+   <div class="banner touch-footnote"><svg class="i s err"><use href="#err"/></svg><div><div class="err">Can't reach your PC</div><div class="sub">It may be asleep, or Jarvis is closed.</div></div></div>
+   <div class="user touch-message">is the GPU still hot?</div>
+   <div class="asst"><img src="/_blob/b457a2560e230673e4814b2f1e58c0f4" alt=""><span class="touch-message">68 °C now, down from 81 while the game ran.</span></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="sheet glass thick">
+   <div class="grab"></div>
+   <div style="display:flex;gap:8px;align-items:center"><svg class="i ok"><use href="#check"/></svg><span class="touch-headline" style="flex:1">Ornith-1.5-9B</span><span class="touch-footnote ok">Running</span></div>
+   <div class="touch-footnote" style="color:var(--label-secondary)">main · 32k context</div>
+   <div class="k touch-footnote"><span>VRAM</span><span class="data">6.4 / 8.0 GB</span></div><div class="bar"><i style="width:80%;background:var(--meter-normal)"></i></div>
+   <div class="k touch-footnote"><span>GPU</span><span class="data">12%</span></div><div class="bar"><i style="width:12%;background:var(--meter-normal)"></i></div>
+   <div class="sw"><svg class="i" style="color:var(--label-secondary)"><use href="#shield"/></svg><div class="tx"><div class="touch-body">Governor</div><div class="touch-footnote">Auto · yields VRAM to other apps</div></div><span class="tg on"><i></i></span></div>
+   <div class="sw"><svg class="i" style="color:var(--label-secondary)"><use href="#game"/></svg><div class="tx"><div class="touch-body">Game mode</div><div class="touch-footnote">Off · turn on before a game starts</div></div><span class="tg off"><i></i></span></div>
+  </div>
+ </div><div class="lbl">Phone · status sheet, PC unreachable banner</div></div>
+
+ <div><div class="dev phone">
+  <div class="pair">
+   <img src="/_blob/b457a2560e230673e4814b2f1e58c0f4" alt="">
+   <div class="touch-title">Pair this device</div>
+   <div class="sub touch-body">On your PC open Settings → Remote and scan the code with this device's camera, or type the code shown there.</div>
+   <div class="code">K7Q 4MZ</div>
+   <div class="pbtn touch-body">Pair</div>
+   <div class="touch-footnote err">That code didn't work. Codes last 10 minutes.</div>
+  </div>
+ </div><div class="lbl">Phone · pairing</div></div>
+</div>
+
+<div><div class="dev ipad">
+ <div class="sidebar glass reg">
+  <div class="gh touch-footnote">Conversation</div>
+  <div class="srow on touch-body"><svg class="i s"><use href="#chat"/></svg><span>Current conversation</span></div>
+  <div class="gh touch-footnote">Today</div>
+  <div class="srow touch-body"><svg class="i s"><use href="#clock"/></svg><span>Spotify and the volume · 21:14</span></div>
+  <div class="srow touch-body"><svg class="i s"><use href="#clock"/></svg><span>GPU temps and Game mode · 14:02</span></div>
+  <div class="gh touch-footnote">Yesterday</div>
+  <div class="srow touch-body"><svg class="i s"><use href="#clock"/></svg><span>Essay outline · 21:15</span></div>
+ </div>
+ <div class="main">
+  <div class="top glass reg"><span class="pill glass reg touch-footnote"><svg class="i s ok"><use href="#check"/></svg>Ornith 9B <span class="data">5.3 GB</span></span></div>
+  <div class="scroll">
+   <div class="mark touch-footnote">GPU temps and Game mode · 14:02</div>
+   <div class="user touch-message">is the GPU still hot?</div>
+   <div class="asst"><img src="/_blob/b457a2560e230673e4814b2f1e58c0f4" alt=""><div class="col">
+    <div class="step touch-footnote"><svg class="i s ok"><use href="#check"/></svg><span>get_system_status</span><span class="ok">Done</span></div>
+    <span class="touch-message">68 °C now, down from 81 while the game ran. The fans have settled too.</span></div></div>
+  </div>
+  <div class="dock">
+   <div class="chip touch-footnote"><svg class="i s"><use href="#add"/></svg>New topic</div>
+   <div class="comp glass reg"><span class="f touch-message listen">Listening…</span><span class="mic rec"><svg class="i"><use href="#mic"/></svg></span><span class="send"><svg class="i"><use href="#send"/></svg></span></div>
+   <div class="cap touch-caption">Runs on your PC · risky steps ask here first</div>
+  </div>
+ </div>
+</div><div class="lbl">iPad landscape · docked sidebar, 720px column, the mic listening</div></div>
+</div></body></html>

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from datetime import datetime
 from typing import Any, Callable, Optional
@@ -59,10 +60,17 @@ EPISODE_RECORD_TOOL = {
     },
 }
 
+SOURCE_RULE = (
+    "Jarvis replies are unverified suggestions, not evidence. Attribute suggestions to Jarvis. "
+    "Record facts only from user statements or tool results, decisions only when the user agreed, "
+    "and completed actions only when supported by successful tool results."
+)
+GAME_IMPRESSION = re.compile(r"\b(?:combat|gameplay|exploration)\b.*\b(?:feels?|seems?|disaster)\b", re.I)
+
 _SYSTEM = (
     "You write the record of one stretch of conversation between a user and their assistant, Jarvis, "
     "so it can be recalled later. Call episode_record. Only state what the transcript shows -- never "
-    "invent outcomes, numbers or promises. Write about the user in the third person ('the user')."
+    "invent outcomes, numbers or promises. Write about the user in the third person ('the user'). " + SOURCE_RULE
 )
 
 
@@ -70,14 +78,18 @@ def transcript(rows: list[dict[str, Any]], prior_note: Optional[str] = None) -> 
     lines: list[str] = []
     if prior_note:
         lines.append(f"(Before this part: {prior_note.strip()})")
+    impression = False
     for row in rows:
         role = row.get("role")
         content = (row.get("content") or "").strip()
         at = datetime.fromtimestamp(row["created_at"]).strftime("%H:%M") if row.get("created_at") else ""
         if role == "user":
+            impression = "?" not in content and bool(GAME_IMPRESSION.search(content))
             lines.append(f"User {at}: {content}")
         elif role == "assistant" and content:
-            lines.append(f"Jarvis: {content}")
+            # Do not turn the assistant's speculation about a player's experience into game facts.
+            if not impression:
+                lines.append(f"Jarvis: {content}")
         elif role == "tool":
             clipped = content if len(content) <= TOOL_RESULT_CHARS else content[:TOOL_RESULT_CHARS] + " ..."
             lines.append(f"[tool {row.get('name') or ''}: {clipped}]")

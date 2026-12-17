@@ -778,9 +778,9 @@ class ChatRequest(BaseModel):
         description="The Freeform thread (session 'jarvis-thread', PLAN 4.18): start a new episode with "
                     "this message (the client's New topic button)"
     )
-    thinking: Optional[Literal["off", "low", "high"]] = Field(
+    thinking: Optional[Literal["auto", "off", "low", "high"]] = Field(
         default=None,
-        description="The composer's thinking level for a main-model turn: off, low or high effort "
+        description="The composer's thinking level for a main-model turn: auto, off, low or high effort "
                     "(unset = as launched; the fast model and voice turns never think)"
     )
 
@@ -1409,6 +1409,7 @@ async def _run_chat(request: ChatRequest):
                 chat_mode=request.chat_mode,
                 attachments=request.attachments,
                 voice_route=request.voice_route,
+                thinking_level=request.thinking,
             )
         await game_mode.run_after_turn()
 

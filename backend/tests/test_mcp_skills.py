@@ -195,8 +195,8 @@ async def test_api_get_mcp_servers():
 @pytest.mark.anyio
 async def test_chat_with_dynamic_skills_matching():
     """Verify that a chat query triggering a skill records the active skill name."""
-    from unittest.mock import AsyncMock, patch
-    from app.agent.llamacpp_provider import LlamaCppProvider
+    from unittest.mock import AsyncMock
+    from fake_providers import use_model_client
 
     mock_resp = {
         "message": {
@@ -206,8 +206,9 @@ async def test_chat_with_dynamic_skills_matching():
         },
         "raw": {}
     }
-    with patch.object(LlamaCppProvider, "chat", new_callable=AsyncMock) as mock_chat:
-        mock_chat.return_value = mock_resp
+    client = AsyncMock(spec=["chat"])
+    client.chat = AsyncMock(return_value=mock_resp)
+    with use_model_client(client):
         payload = {
             "message": "Please review code in docs/PLAN.md and check this code.",
             "session_id": f"test_skill_{uuid.uuid4().hex[:8]}",
@@ -220,3 +221,4 @@ async def test_chat_with_dynamic_skills_matching():
         data = response.json()
         assert "active_skills" in data
         assert "code_review" in data["active_skills"]
+        client.chat.assert_awaited()

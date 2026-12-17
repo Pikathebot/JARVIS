@@ -74,6 +74,17 @@ def test_router_explicit_normal_mode():
     assert decision.model == "main"
 
 
+def test_cloud_is_explicit_even_when_configured(monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "cloud_routing_enabled", True)
+    monkeypatch.setattr(settings, "openrouter_enabled", True)
+    router = ModelRouter()
+    for message in ["System design", "deep reasoning: mathematical proof", "think step by step in detail: hi", "/heavyweight"]:
+        assert router.evaluate(message).provider == "llama_cpp"
+    assert router.evaluate("/heavy system design").provider == "openrouter"
+    assert router.evaluate("system design", requested_mode="heavy").provider == "openrouter"
+
+
 def test_router_heavy_mode_disabled_by_default():
     """Verify that heavy mode falls back to local main model when cloud_routing_enabled=False."""
     router = ModelRouter(

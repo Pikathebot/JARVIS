@@ -190,6 +190,12 @@ def _split(text: str) -> list[str]:
     return out
 
 
+def starter_advice(passage: str) -> bool:
+    return bool(re.search(r"\b(?:early[- ]game|starting out|beginners?)\b", passage, re.I)
+                and re.search(r"\b(?:use|equip|start with|prioriti[sz]e|recommend|invest in|slot in|"
+                              r"you['’]ll want|put points into)\b", passage, re.I))
+
+
 def relevant_passages(text: str, question: str, budget: int = PAGE_CHARS) -> list[str]:
     """The passages sharing the most words with the question, in page order, within ``budget``."""
     clean = (text or "").strip()
@@ -198,11 +204,14 @@ def relevant_passages(text: str, question: str, budget: int = PAGE_CHARS) -> lis
     if len(clean) <= WHOLE_PAGE_CHARS:
         return [" ".join(clean.split())]
     want = terms(question)
+    starter_build = bool(re.search(r"\bearly[- ]game\b", question, re.I) and "build" in want)
     passages = _split(clean)
     scored = []
     for i, p in enumerate(passages):
         words = terms(p)
         score = len(want & words) + 0.1 * sum(1 for w in want if w in p.lower())
+        if starter_build and starter_advice(p):
+            score += 5
         scored.append((score, i, p))
     picked, used = [], 0
     for score, i, p in sorted(scored, key=lambda s: (-s[0], s[1])):

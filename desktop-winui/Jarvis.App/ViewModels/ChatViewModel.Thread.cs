@@ -97,6 +97,7 @@ public partial class ChatViewModel
         {
             OnToken = e => Post(() => { answer.EndThinking(); answer.Content += e.Delta; }),
             OnReasoning = e => Post(() => answer.AppendThinking(e.Delta)),
+            OnImageProgress = e => Post(() => answer.UpdateImageProgress(e)),
             OnThinkingStatus = e => Post(() => answer.SetThinkingStatus(e.Text)),
             OnToolDraft = e => Post(() => answer.AppendToolDraft(e.Tool, e.ArgsDelta)),
             OnCompacted = e => Post(() => { if (IsThread) InsertCompacted(e, answer); }),

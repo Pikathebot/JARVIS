@@ -1,0 +1,56 @@
+<!-- @dsCard group="Surfaces" height=560 subtitle="Grouped rows; the Logs card" -->
+<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;font-family:var(--font-text);color:var(--label)}
+.desk{position:relative;min-height:560px;overflow:hidden;background:#2b3444;display:flex;justify-content:center;padding:24px;box-sizing:border-box}
+.desk::before{content:"";position:absolute;inset:0;background:
+ radial-gradient(circle at 16% 30%,#4d86c4 0 64px,transparent 65px),
+ radial-gradient(circle at 74% 72%,#c98a4f 0 84px,transparent 85px),
+ radial-gradient(circle at 52% 8%,#6fc3a4 0 44px,transparent 45px)}
+.desk>*{position:relative}
+.glass{--t:.62;--f:36px;background:color-mix(in srgb,var(--glass-tint) calc(var(--t)*100%),transparent);backdrop-filter:blur(var(--f)) saturate(1.3);-webkit-backdrop-filter:blur(var(--f)) saturate(1.3);box-shadow:var(--shadow-panel),inset 0 0 0 1px var(--outline),inset 0 1px 0 rgba(255,255,255,.28)}
+[data-theme="light"] .glass{--t:.9}
+[data-theme="high-contrast"] .glass{--t:.9}
+.note{position:absolute;right:10px;bottom:6px;font:11px/14px var(--font-small);color:#ffffffb3}
+.sheet{width:560px;box-sizing:border-box;padding:var(--space-24);border-radius:var(--radius-26);display:flex;flex-direction:column;gap:16px}
+.sec{display:flex;flex-direction:column;gap:6px}
+.hdr{color:var(--label-secondary);margin-left:4px}
+.card{background:var(--fill-tertiary);border-radius:var(--radius-14);overflow:hidden}
+.row{min-height:44px;box-sizing:border-box;padding:10px 14px;display:flex;align-items:center;gap:12px}
+.row .tx{flex:1;display:flex;flex-direction:column}.row .tx .footnote{color:var(--label-secondary)}
+.rs{height:1px;margin:0 14px;background:var(--separator)}
+.tg{width:48px;height:21px;border-radius:var(--radius-pill);position:relative;flex:none}.tg i{position:absolute;top:1.5px;width:28px;height:18px;border-radius:var(--radius-pill);background:var(--thumb);box-shadow:var(--shadow-thumb)}.off{background:var(--toggle-off)}.off i{left:1.5px}.on{background:var(--toggle-on)}.on i{right:1.5px}
+[data-theme="high-contrast"] .tg{box-shadow:inset 0 0 0 1px var(--outline)}
+.seg{display:flex;height:32px;border-radius:var(--radius-pill);background:var(--fill-tertiary);padding:2px}.seg span{flex:1;display:flex;align-items:center;justify-content:center;border-radius:var(--radius-pill)}.seg .sel{background:var(--accent-fill);color:var(--on-accent)}
+.field{flex:1;height:32px;border-radius:var(--radius-10);background:var(--fill-secondary);display:flex;align-items:center;padding:0 10px;color:var(--placeholder)}
+.sw{display:flex;align-items:center;gap:8px}
+.log{height:150px;overflow:hidden;padding:10px 14px;white-space:pre;color:var(--label)}
+.btns{display:flex;gap:8px;align-items:center}.btn{height:32px;padding:0 14px;border-radius:var(--radius-pill);background:var(--fill-secondary);display:inline-flex;align-items:center}
+.btns .st{flex:1;text-align:right;color:var(--label-secondary)}
+.fn{color:var(--label-secondary);margin:2px 4px 0}
+</style></head><body><div class="desk">
+<div class="sheet glass">
+ <div class="sec">
+  <span class="hdr body-emphasis">Appearance</span>
+  <div class="card">
+   <div class="row"><div class="tx"><span class="body">Theme</span></div><div class="seg footnote" style="width:240px"><span class="sel">Dark</span><span>Light</span><span>High contrast</span></div></div>
+  </div>
+  <span class="fn footnote">Windows high contrast is on, so Jarvis stays in high contrast.</span>
+ </div>
+ <div class="sec">
+  <span class="hdr body-emphasis">Logs</span>
+  <div class="seg footnote"><span class="sel">Backend</span><span>Model</span><span>Sidecars</span><span>App</span></div>
+  <div class="card">
+   <div class="row"><span class="field body">Filter: text to find, then Enter</span><span class="sw body">Warnings only <span class="tg off"><i></i></span></span><span class="sw body">Follow <span class="tg on"><i></i></span></span></div>
+   <div class="rs"></div>
+<div class="log data">10:47:42 [INFO] orchestrator: Model 'main' replied: tool_calls=['get_system_status']
+10:49:46 [INFO] tools: Executing tool 'email' with filtered args: {'action': 'inbox'}
+10:50:15 [INFO] tool_pipeline: Tool 'launch_app' finished in 123ms (ok)
+10:54:30 [INFO] governor: Governor status transition: RUNNING -> IDLE
+10:54:52 [INFO] orchestrator: Model 'main' replied: tool_calls=[] content='Discord is launching.'</div>
+  </div>
+  <div class="btns footnote"><span class="btn">Refresh</span><span class="btn">Copy</span><span class="btn">Open folder</span><span class="st">300 lines &middot; 10:54:53</span></div>
+  <span class="fn footnote">The newest lines are at the bottom. The app's 2-second status polls are left out. Logs can hold what you said to Jarvis and what its tools did; they stay on this PC.</span>
+ </div>
+</div>
+<span class="note">static rendition &middot; real glass refracts</span>
+</div></body></html>

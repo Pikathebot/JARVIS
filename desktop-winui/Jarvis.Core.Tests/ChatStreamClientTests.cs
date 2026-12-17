@@ -31,6 +31,68 @@ public class ChatStreamClientTests
     }
 
     [Fact]
+    public async Task Image_progress_is_one_line_before_reasoning_and_survives_a_partial_failure()
+    {
+        var (client, _) = Client(_ => Sse(
+            "event: image_progress\ndata: {\"stage\":\"starting\",\"index\":1,\"total\":2}\n\n" +
+            "event: image_progress\ndata: {\"stage\":\"processing\",\"device\":\"CPU\",\"index\":1,\"total\":2}\n\n" +
+            "event: image_progress\ndata: {\"stage\":\"described\",\"index\":1,\"total\":2}\n\n" +
+            "event: image_progress\ndata: {\"stage\":\"timeout\",\"index\":2,\"total\":2}\n\n" +
+            "event: image_progress\ndata: {\"stage\":\"handoff\",\"described\":1,\"total\":2}\n\n" +
+            "event: reasoning\ndata: {\"delta\":\"Checking\"}\n\n" +
+            "event: done\ndata: {\"response\":\"Done\"}\n\n"));
+        var reply = new ChatMessage { IsStreaming = true };
+        await client.StreamChatAsync(new StreamChatOptions
+        {
+            Message = "Read these images",
+            Callbacks = new ChatStreamCallbacks
+            {
+                OnImageProgress = reply.UpdateImageProgress,
+                OnReasoning = e => reply.AppendThinking(e.Delta)
+            }
+        });
+        Assert.Equal(2, reply.Thinking.Count);
+        var image = reply.Thinking[0];
+        Assert.False(image.IsActive);
+        Assert.Contains("Reading image 1 of 2 on CPU", image.Text);
+        Assert.Contains("Image 2 of 2 timed out", image.Text);
+        Assert.Equal("1 of 2 images described", image.ImageSummary);
+        Assert.Equal("Checking", reply.ReasoningContent);
+        Assert.Equal("Checking", reply.Thinking[1].Text);
+    }
+
+    [Theory]
+    [InlineData("failed", "Couldn’t read image")]
+    [InlineData("unavailable", "Image captioner unavailable")]
+    [InlineData("timeout", "Image timed out")]
+    public void Image_failure_is_visible_without_reasoning(string stage, string summary)
+    {
+        var reply = new ChatMessage { IsStreaming = true };
+        reply.UpdateImageProgress(new() { Stage = stage, Index = 1, Total = 1 });
+        reply.UpdateImageProgress(new() { Stage = "handoff", Total = 1 });
+        reply.IsStreaming = false;
+        var image = Assert.Single(reply.Thinking);
+        Assert.False(image.IsActive);
+        Assert.Equal(summary, image.ImageSummary);
+        Assert.Empty(reply.ReasoningContent);
+    }
+
+    [Fact]
+    public void Stop_ends_image_progress_and_ignores_late_updates()
+    {
+        var reply = new ChatMessage { IsStreaming = true };
+        reply.UpdateImageProgress(new() { Stage = "processing", Device = "GPU", Total = 1, Index = 1 });
+        Assert.Equal(1, reply.TraceVersion);
+        reply.SetThinkingStatus("Narrator");
+        Assert.Equal("Reading image on GPU", reply.Thinking[0].Status);
+        reply.Stop();
+        reply.UpdateImageProgress(new() { Stage = "handoff", Total = 1, Described = 1 });
+        var image = Assert.Single(reply.Thinking);
+        Assert.False(image.IsActive);
+        Assert.Equal("Image processing stopped", image.ImageSummary);
+    }
+
+    [Fact]
     public async Task Tokens_then_done_reach_their_callbacks_in_order()
     {
         var (client, _) = Client(_ => Sse(
@@ -167,6 +229,7 @@ public class ChatStreamClientTests
         {
             Message = "hello",
             SessionId = "s9",
+            Thinking = "auto",
             ChatMode = "FREEFORM",
             Ephemeral = true,
             Callbacks = new ChatStreamCallbacks(),
@@ -175,6 +238,7 @@ public class ChatStreamClientTests
         Assert.NotNull(handler.RequestBody);
         Assert.Contains("\"message\":\"hello\"", handler.RequestBody);
         Assert.Contains("\"session_id\":\"s9\"", handler.RequestBody);
+        Assert.Contains("\"thinking\":\"auto\"", handler.RequestBody);
         Assert.Contains("\"chat_mode\":\"FREEFORM\"", handler.RequestBody);
         Assert.Contains("\"ephemeral\":true", handler.RequestBody);
         Assert.DoesNotContain("\"Message\"", handler.RequestBody);

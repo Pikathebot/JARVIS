@@ -1,0 +1,9 @@
+MessageBubble renders one chat turn: the user's on accent glass on the right, Jarvis's on regular glass on the left with rendered markdown.
+
+**Consumer provides:** the message view model (role, text, metadata, pending confirmation, attachments).
+
+Both bubbles are `radius-18` with `space-8` × `space-12` padding and `message` text. User: accent glass (`glass-accent-tint` toward `accent-fill`), text `on-accent`. Assistant: regular glass at 0.30, text `label`; markdown headings `title-1`…`headline`, code `code-block` on `surface-code` (`radius-10`), inline `code-inline` in `accent-text`. Metadata in `data`, `label-secondary`, tabular. Images sent with a user message sit above its text inside the bubble: `radius-10` (concentric inside the `radius-18` bubble), up to 240 px wide and tall, aspect kept, 6 px apart. A pending confirmation is a `radius-10` card at 12% `status-warning` with a warning icon, `headline` title and `footnote` detail. While streaming, a text caret in `accent`.
+
+**Got it wrong** (PLAN §4 step 1): a finished live reply carries a flag after its metadata line, a 24 px round icon button (`space-4` from the text) with the Flag glyph at `icon-12` in `label-tertiary`; set, the same glyph turns `accent` (the selected state, never colour alone: its tooltip and accessible name say "Flagged as got wrong"). Tapping it again takes the flag back. Setting it opens an inline note row under the footer, `space-8` apart: a 320 px text field ("What did you mean? (optional)"), **Send** and **Skip**; Enter sends, Esc skips, and the row closes either way. Inline, not a flyout, so it stays in the transcript's layer. Reloaded history and off-the-record replies have no flag (the backend can't match them to a turn).
+
+_Static rendition: the real control is drawn by the D3D11 glass renderer (`Jarvis.Glass`), which this page cannot run. Icons render only where Segoe Fluent Icons is installed (Windows 11)._

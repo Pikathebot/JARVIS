@@ -97,3 +97,13 @@ def test_call_history_window_eviction():
     assert len(history.history) == 2
     assert history.history[0][0] == "tool_b"
     assert history.history[1][0] == "tool_c"
+
+
+def test_interleaved_reads_stop_until_a_write():
+    history = CallHistory()
+    args = {"file_path": "report.md"}
+    history.record("read_file", args)
+    history.record("list_directory", {})
+    assert history.is_duplicate("read_file", args)
+    history.record("write_file", args)
+    assert not history.is_duplicate("read_file", args)

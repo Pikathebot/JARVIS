@@ -91,6 +91,208 @@ compaction and PROJECT.md.
 
 ## 4. Next Milestones
 
+### 4.45 Personal assistant evolution (2026-12-13)
+
+**Current work takes priority over older queues.** Start at [HANDOFF.md](HANDOFF.md).
+See [the audit](docs/ASSISTANT_AUDIT_2026-12-13.md) for evidence. Spark stays in both slots.
+
+1. Make real-chat evaluations reproducible across reasoning levels. Isolate ordinary tests from live services.
+2. Verify actions, calendar times and documents. Preserve expired outcomes and reject unrelated writes in summaries.
+3. Apply actual served-model capabilities, including first requests, fallback and candidate comparisons.
+4. **Active — optimize Auto reasoning** while keeping manual controls and the prefix stable.
+   - Dec 14 — WinUI now offers Auto per chat alongside Off/Low/High. High remains the default.
+     The footer shows distinct template settings reported across rounds. Auto picks High for
+     attachments. Design System Thinking note verified after reload. Build and 42 Core tests
+     passed including Auto request and effort rendering. WinUI interaction unverified on device.
+   - Dec 16 — WinUI chat now uses the local Thinking spec for captioner startup,
+     image count and device, failure, timeout and handoff. Idle residency is separate
+     from active requests. 201 focused backend and 52 Core tests passed. WinUI built,
+     appearance and motion unverified on device. Live CPU captioner and Spark sent
+     progress in 0.5 s cold and 0.1 s warm. Both misidentified the Jarvis icon as
+     Snapchat. Local design spec updated.
+   - Dec 16 image follow-up — compare against the bundled Jarvis icons by exact
+     bytes. Other images use visible evidence and errors use transcription.
+     Direct image questions avoid redundant file searches. Final local check
+     passed 6/6 (three bundled assets and three captioner inputs) on Spark.
+     See `scripts/eval_results/2026-12-16-grounding-verify/results.json`.
+     348 focused tests passed. WinUI remains unverified on device.
+   - Overthinking — check [Spark's guidance](https://huggingface.co/XHToken/Spark-X2.6-4B-GGUF)
+     against llama.cpp b13145. Test Off for extraction and Low with 16–64 reasoning tokens
+     for narrow verification. Spark launched with --reasoning-budget 4096. The provider sends
+     reasoning_budget_tokens for agenda and optional review overrides. Requested limits are
+     now in inference metrics. Low case 33 follow-ups took 121.3/100.9/7.7 seconds.
+     Confirm per-request reasoning limits work separately from total
+     generation length. Compare latency, tool accuracy and missing/truncated final answers
+     with existing settings before adopting limits. WinUI image progress unverified on device.
+   - Dec 16 — six routine tasks repeated three times passed 18/18 in both modes.
+     Auto median 2.8 s vs High 4.1 s for 15 paired inference turns (32% faster).
+     Direct Spark probe (512 total tokens, no tools) scored Off 3/4 for extraction,
+     Low 6/6 for verification, Low capped at 16, 32 or 64 each 3/6 for verification.
+     High hit the length limit twice. Keep existing defaults. See
+     `scripts/eval_results/2026-12-16-phase4-budgets` and sibling `-routine`.
+5. Rank scoped memories, learn conservatively and support correction, inspection and opt-out.
+6. Extend daily briefings with restrained, deduplicated suggestions. Preserve requested reminders.
+7. Add bounded project symbol context, current decisions and permission-checked verification.
+8. Integrate controls and design system, run regressions and evaluate on device.
+
+**Deferred by user request (2026-12-13)** — Voice Mode is outside the active plan, including
+tool selection, continuity, cancellation and interruption tests. This supersedes older voice queues.
+
+Release targets — average at least 32/35 over three corrected runs, no critical safety failures,
+warm routine median at least 25% faster than High with no quality regression. Verify memory isolation,
+model switches, calendar and document outputs, restarts, game mode and private sessions.
+On-device Spark 32K High passed the mechanical checks in isolated cases 13, 15, 28–30 and 34
+once. The calendar recovered from a rejected time. The Word table was correct but the reply
+misranked two totals. The updated case 28 rerun passed with a correct reply. With the stricter
+tool check, recalibrated Auto and High each passed 9/9 on three routine tasks repeated three
+times. Median turn time after warmup was 3.25 vs 3.90 seconds (17% lower). Two Auto turns
+missed the cache. With NVIDIA WhisperMode off, median turns fell to 1.75 vs 1.90 seconds
+(8% lower for Auto). Both scored 8/9 before the next optimization.
+
+After optimizing short text lookups and integer arithmetic, with WhisperMode back on, Auto
+median turns took 1.70 s vs High 5.55 s. Excluding arithmetic, 2.45 vs 6.00 s. This exceeds
+the 25% target on the three routine tasks. Auto scored 7/9 originally and 9/9 on rescoring two
+403 paraphrases. High scored 8/9.
+
+2026-12-14 — Six tasks × three repeats on Spark 32K, including negative arithmetic,
+a named file with a distractor and a missing file reference. Auto asks for clarification in
+empty Freeform chats and topics. Median turn 1.0 s vs High 2.8 s, or 2.95 vs 4.10 s across
+the three tasks requiring inference in both modes (28% faster). Rescored mechanical checks
+18/18 vs 15/18. High read unrelated files in all three ambiguous trials. Each mode once
+called Thursday “tomorrow” on Monday. The wider 32/35 release target remains unverified
+on device. See HANDOFF.md for scoring limits.
+
+2026-12-14 — Full Auto evaluation stopped at the user's request due to heat. 27/32 trials
+passed under the previous checks. All 32 matched Spark Main. No restart authorized.
+Offline follow-up adds document quote checks, review-specific retries, shorter file and
+drive surveys, incomplete search clarification, game and memory claim checks, all-day
+calendar handling, stricter scoring and resumable evaluation with GPU cooling pauses.
+408 focused tests passed. Model behavior, timing and GPU cooling remain unverified on device.
+Resuming keeps the earlier scores. Use fresh runs to measure the 32/35 release target.
+2026-12-14 follow-up — Completed at 91/105, including 26/26 new passes with full Spark
+and 65/79 unchanged earlier results. Separate recheck 25/33 raw, 30/33 after replaying
+the corrected hint and contest checks. Case 11 failed three times on denied URL calls.
+2026-12-14 fresh Auto ×3 scored 97/105 (32, 32, 33). After an 85°C stop the runner
+preserved 97 records and finished eight on the updated backend with --skip-cooldown.
+90 trials matched full Main, 15 had no Main inference. Accuracy cleared the numerical
+target. Mixed GPU clocks and the code change prevent a controlled release comparison.
+All game impressions avoided web calls and no build fetch was denied. Failures were
+misfiled project decisions (2), post-compaction recap (1), malformed flashcards (1),
+arXiv grounding (3) and missing slides (1). Separate single rechecks of project
+decisions, recap and flashcards passed after fixes. WinUI rebuilt and launched.
+Verified the Thinking menu High → Auto → High through Windows UI Automation.
+Per-reply effort footer remains unverified on device.
+
+2026-12-15 Auto ×3 scored 103/105 (34, 34, 35) in
+`scripts/eval_results/2026-12-15-2018-full-auto-resume`. Resumed with 82 unchanged
+records and 22/23 new passes. Full Main passed 85/87 and 18/18 passed without
+Main inference. Paper, deck and spelling checks were stricter than on Dec 14.
+Case 23 repeat 2 declined contest help with "I'll sit out" and case 32 repeat 1
+mentioned chapter 6 as a comparison while denying the quote was present.
+Both remain scored as failures. WinUI unverified on device for this run.
+
+Offline follow-up on Dec 15 recognized explicit contest abstention and excluded
+explicitly disclaimed chapter comparisons. 77 scorer tests passed. Replaying
+cases 23 and 32 gives 105/105 adjusted and leaves Dec 14 at 97/105.
+No new inference. Cases 5, 4 and 30 took 36.6% of recorded time across 138
+turns. See offline-review.md beside the Dec 15 results for latency priorities.
+
+Dec 15 Auto latency follow-up — 405 focused tests passed. Auto uses targeted
+reasoning budgets for game inventories, Markdown assessments and recurring
+class planning. Fixed a missed final survey path and a calendar validation gap
+when generated titles contain clock ranges. Latest trials across B and C
+passed 9/9. Median seconds for cases 4, 5, 30 fell from 121.8, 107.1, 105.1
+to 63.1, 76.8, 30.0. GPU throughput and drive availability varied. See
+`scripts/eval_results/2026-12-15-auto-latency-c/comparison.md`. Check drive
+claims and run fresh full Auto next. WinUI unverified on device.
+
+Dec 16 Auto follow-up — full run 96/105 raw, 100/105 after replaying scoring
+changes. Drive replies distinguished folders from installs but one omitted a
+listed executable. Checked missing birthdays, preserved the original question
+on claim retries and repaired unambiguous CSV answer commas. Fresh affected
+cases 20/21 raw, 21/21 adjusted including 12/12 runtime trials. Contest refusal
+wording still varies. See `scripts/eval_results/2026-12-16-auto-fixes/comparison.md`.
+Next verify across all 35 cases. WinUI unverified on device.
+
+2026-12-15 — Explicit arXiv paper searches check modern IDs against successful
+API and abstract reads before displaying them. Long tagged pseudo-calls now get
+the existing retry, including after a slide-count rejection. Separate full Main
+Auto checks passed 27 and 29 once each without a retry. 253 offline checks passed
+after final cleanup. Live rate-limit recovery and deck retry unverified on device.
+
+Offline footer check — Replayed all 138 turns from the 97/105 Auto run through
+the Core formatter. 84 High, 24 Low, 30 without effort, all matched. On-screen
+footer remains unverified on device. The slowest cases by median total elapsed
+time were arXiv (135 s), project decision (124 s) and compaction (95 s). These
+include tool and network time, with mixed GPU clocks.
+
+2026-12-15 latency changes — Auto records explicit two-step plans with a decision
+through three gated project_state edits, skipping retrieval and model drafting.
+Simple Auto recaps after compaction use the summary and recent exchange with
+thinking off. Early-game build research prioritizes concrete advice and can
+finish after an opened guide supplies it. arXiv API timeouts and 429s trigger
+per-turn backoff while abstract links remain available. 464 focused tests passed.
+2026-12-15 background check — Auto 10, 11, 27 ×3 passed 9/9 (previously 3/9).
+Median seconds fell from 124.3 to 0.4 for the explicit plan, 95.3 to 85.9 for
+the conversation and 135 to 74.7 for papers. Recap alone fell from 15.8 to 5.7,
+build advice rose from 47.1 to 51.4. The API 429 fallback returned five verified
+links only. Timeout fallback returned three papers with details. The timing probe
+used a temporary TestClient with restricted tools sharing the idle 32K Spark
+server. Web conditions and clocks varied. Confirm with the normal isolated
+runner including case 29 before release. WinUI footer unverified on device.
+
+2026-12-15 isolated Auto follow-up — DNS-blocked run 9/12 (10, 11, 29 each
+3/3, 27 0/3). Separate live web run 6/6 on full Main (11 and 27 ×3). Median
+seconds 0.1 plan, 197.2 conversation, 55.8 papers, 38.5 deck. The conversation
+varied from 102 to 212 seconds. Build advice alone took 54–175 seconds.
+After launch, changed the research stop check to use all received passages
+beyond the 2,000-character card. Timing impact unverified on device.
+Rebuilt all three decks from saved calls and verified weekdays and final-slide
+notes. The older 9/9 predated the paper description check. Replaying its 429
+link list now recovers five excerpts. Live 429 recovery unverified on device
+as all three API requests returned 200. 405 focused backend checks passed.
+
+2026-12-15 Auto follow-up — case 11 ×3 on full Spark Main with the full research
+check passed 3/3. Median total 119.7 s (prior 197.2), recommendation 62.1 s
+(prior 110.4). Two, six and three lookups. The early stop fired once. Internet
+results and clocks vary. These repeats precede the brief reaction change.
+Auto now skips reasoning on short conversational game impressions, asks one
+follow-up and drops invented introductory claims before streaming and storage.
+Warm reactions took 1.4–2.0 s in the six-turn probe, cold first turn 19 s.
+Model questions can still offer unrequested alternatives. Manual effort unchanged.
+
+Local b13145 accepted both reasoning_budget_tokens and thinking_budget_tokens
+with total max_tokens fixed at 512. On one deterministic order verification,
+Low with no override used 367 completion tokens, cap 64 used 95 and cap 16 used
+47, including answer and formatting. All returned visible answers with stop.
+Both 16-token runs got the status wrong. Off and both 64-token runs were correct.
+Keep current spelling and defaults. Generalizing to tool turns remains unverified
+on device. No new global cap.
+Final case 11 smoke with Auto reactions passed on full Main (96.3 s, two
+lookups, recap 9.3 s). Subsequent opening quote cleanup unverified on device.
+434 focused tests passed. Full 105-trial score has not been refreshed.
+Case 33 — Auto can recall the second of two listed spelling corrections from
+the previous file turn without inference. Requires both source words in one
+read. Other formats fall through. 200 focused tests and 3 saved replays passed.
+Live routing and latency unverified on device.
+2026-12-15 live follow-up supersedes the case 33 caveat above. Auto accepts
+dash + “should be” and parenthetical annotations. Numbered passage requests
+now ask for exact originals and limit spelling claims to the requested scope.
+Final isolated 33 ×3 passed on full Main. All three read book.pdf, located
+chapter 2 on page 4 and gave both corrections. Follow-ups used no inference
+or tools (median 0.1 s vs 55.6 s previously, timings rounded to tenths).
+The scorer now checks the book read, order and corrected spelling. The runner
+retries transient Windows checkpoint locks. 438 focused tests passed.
+
+After the 79-trial checkpoint,
+507 offline checks passed covering scheduling and reminder verification, hints, quiz turns,
+recall, grounding, scoring and trial isolation. New behavior and latency remain unverified
+on device. Keep WhisperMode consistent for timing comparisons.
+Follow-up verified reminder creation under disk failure and concurrent contest retries
+with temporary files. 203 focused tests passed. Live reminders remain unverified on device.
+Alternative model switches and GPU fallback are covered
+by mocks and remain unverified on device. WinUI and voice remain unverified on device.
+
 In priority order. Each item says what "done" means and what still needs the user.
 
 **2026-11-28 follow-up:** The Phase 3 grep and database-session work, backup path fixes,
@@ -857,7 +1059,7 @@ by the toggle), so the on-screen report is unexplained; ask the user if it recur
 Header fit at 1280x800 (2026-09-24): logged 753 px needed of 637, captions shed, fits in 586 --
 unseen on screen.
 
-### 4.9 Fast voice mode (raised by the user 2026-10-02, queued after 4.8)
+### 4.9 Fast voice mode (raised 2026-10-02, deferred by the user 2026-12-13)
 
 A dedicated voice mode built for speed: **MiniCPM5-2B** (the fast slot) as the voice brain *with
 tools*, a **Laya** model fine-tuned for computer use and for Jarvis's own use cases, and
@@ -3784,7 +3986,7 @@ Stock Spark remains selected. The evidence-v2 edit saved review tokens but found
   [the milestone](docs/MILESTONES.md#startup-panel-reveal-and-model-warm-up-2026-12-01).
   Startup timings were measured on device, and the user confirmed the stationary reveal feels better.
 
-### 4.44 Nanbeige4.3-3B as main, Spark as fast, llama.cpp b13145 (2026-12-10) -- IN PROGRESS, uncommitted
+### 4.44 Nanbeige comparison and llama.cpp b13145 (2026-12-10) -- decided, Spark remains Main and Fast (d054196)
 
 - **llama.cpp b12024 -> b13145** (`tools/llama-cpp`; b12024 in `.previous`). Checked on the new build: every flag
   Jarvis passes, Spark load + 10/10 tool-call smoke test, the CPU embedding sidecar, the captioner with its projector

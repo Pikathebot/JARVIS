@@ -246,7 +246,7 @@ class MockOpenRouterClient:
 
 
 @pytest.mark.anyio
-async def test_malformed_args_rejected_and_repairable(tmp_path):
+async def test_malformed_args_rejected_and_repairable(tmp_path, monkeypatch):
     """Test malformed tool arguments trigger a validation failure and 1 repair attempt."""
     db_path = str(tmp_path / "test_repair_mem.db")
     store = MemoryStore(db_path=db_path)
@@ -290,6 +290,8 @@ async def test_malformed_args_rejected_and_repairable(tmp_path):
     )
     # this test is about argument repair: keep the repaired search a plain search (no live web)
     orchestrator._upgrade_search = lambda name, args, tools, ctx: (name, args)
+    from app.agent.tools.registry import TOOL_FUNCTIONS
+    monkeypatch.setitem(TOOL_FUNCTIONS, "web_search", lambda query: f"Local fixture for {query}")
 
     result = await orchestrator.run(
         user_message="Search for python 3.13",
@@ -301,6 +303,7 @@ async def test_malformed_args_rejected_and_repairable(tmp_path):
     assert [t["tool"] for t in result.tools_used] == ["web_search", "web_search"]
     assert [t["status"] for t in result.tools_used] == ["error", "success"]
     assert "Validation Error" in result.tools_used[0]["result"]
+    assert "Local fixture for python 3.13" in result.tools_used[1]["result"]
     second_request = mock_ollama.chat_calls[1]
     assert any(m.get("role") == "tool" and "Validation Error" in m.get("content", "") for m in second_request)
     assert result.response == "Here is the search result summary."

@@ -447,6 +447,8 @@
                                         </StackPanel>
                                         <Button.Flyout>
                                             <MenuFlyout Placement="TopEdgeAlignedRight">
+                                                <RadioMenuFlyoutItem x:Name="ThinkingAutoItem" Text="Auto" Tag="auto" GroupName="ThinkingEffort"
+                                                                     Click="ThinkingLevel_Click" />
                                                 <RadioMenuFlyoutItem x:Name="ThinkingOffItem" Text="Off" Tag="off" GroupName="ThinkingEffort"
                                                                      Click="ThinkingLevel_Click" />
                                                 <RadioMenuFlyoutItem x:Name="ThinkingLowItem" Text="Low" Tag="low" GroupName="ThinkingEffort"

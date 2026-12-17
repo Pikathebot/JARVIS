@@ -17,6 +17,8 @@ def test_turn_context_carries_the_clock_not_the_hardware():
     now = datetime(2026, 9, 22, 14, 7, 45, tzinfo=timezone.utc)
     block = build_turn_context("SKILL: x", now=now)
     assert block.startswith("CURRENT TIME: Tuesday 2026-09-22 14:07 UTC")
+    assert "Tomorrow is Wednesday 2026-09-23." in block
+    assert "Tomorrow is Friday 2027-01-01." in build_turn_context(now=datetime(2026, 12, 31, 23, 59))
     assert "SYSTEM STATE" not in block
     assert block.endswith("SKILL: x")
     # Minute resolution: the several requests inside one turn must see an identical prefix.

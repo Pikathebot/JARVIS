@@ -433,6 +433,116 @@ def test_schedule_adds_the_calendar_event_in_local_time_and_a_reminder_15_minute
     assert calendar_env[0].message == "Educational Codeforces Round 196 starts in 15 minutes" and calendar_env[0].reminder
 
 
+@pytest.mark.asyncio
+async def test_study_turns_without_inference(sites, calendar_env, tmp_path, monkeypatch):
+    from app.agent import orchestrator as orch
+    from tests.test_orchestrator_tool_turns import ScriptedProvider, _read_turn, _text_turn
+
+    monkeypatch.setattr(orch.settings, "freeform_files_root", str(tmp_path))
+    provider = ScriptedProvider([])
+    store = orch.MemoryStore(db_path=str(tmp_path / "study.db"))
+    agent = orch.AgentOrchestrator(provider=provider, memory_store=store)
+    monkeypatch.setattr(agent, "_prefer_loaded_slot", lambda d, *args: (d, False, None))
+
+    async def turn(text):
+        events = [e async for e in agent.run_stream(text, session_id="study", chat_mode="FREEFORM", requested_model="main")]
+        assert not provider.calls
+        assert events[-1]["event"] == "done", str(events)[-750:]
+        return str(events)
+
+    store.append_message("study", role="user", content="review my hackathon plan")
+    assert "review my hackathon plan" in await turn("what did I just ask you?")
+    assert "reach the target" in await turn("I'm stuck on leetcode Two Sum. give me a hint, not the solution")
+    assert "already seen" in await turn("another hint")
+    (tmp_path / "flashcards").mkdir()
+    (tmp_path / "flashcards/os.csv").write_text(
+        "question,answer,box,due\nFirst?,secret1,1,2020-01-01\nLater?,secret2,1,2099-01-01\n")
+    quiz = await turn("quiz me on my os flashcards")
+    assert "First?" in quiz and "secret" not in quiz and "Later?" not in quiz, quiz[-850:]
+    assert "secret" not in str(store.get_messages("study", limit=20))
+    provider.turns = [_read_turn("flashcards/os.csv"), _text_turn("Correct.")]
+    graded = [e async for e in agent.run_stream("my answer", session_id="study", chat_mode="FREEFORM", requested_model="main")]
+    assert "flashcards" in graded[-1]["data"]["active_skills"]
+    assert "secret2" in str(provider.calls[-1]["messages"]) and "secret2" not in str(graded)
+    provider.calls.clear()
+    provider.turns.clear()
+    sites.json[CF + "contest.list"] = cf_ok([cf_contest(10, "Earlier Round", _in(1))])
+    assert "Earlier Round" in await turn("put the next codeforces round on my calendar")
+    assert len(calendar_env) == 1
+
+
+def test_study_boundaries():
+    from datetime import date
+    from app.agent.study import quiz_question, study_call, two_sum_hint
+
+    assert not study_call("don't put the next codeforces round on my calendar")
+    assert not study_call("quiz me on my ../other flashcards")
+    assert not two_sum_hint("give a two sum hint", [{"role": "user", "content": "I'm in a live contest"}])
+    assert not two_sum_hint("don't give me a two sum hint", [])
+    deck = "question,answer,box,due\n"
+    today = date(2026, 12, 14)
+    assert "No cards" in quiz_question(deck + "Future?,hidden,1,2026-12-15", today)
+    assert "couldn't verify" in quiz_question(deck + "Bad?,hidden,0,2026-12-14", today)
+    assert quiz_question(deck + 'Today?,a,2,2026-12-14\n"Old, due?",b,1,2026-12-13', today) == "Flashcard — Old, due?"
+
+
+def test_next_contest_sorts_by_time_and_repairs_missing_reminder(sites, calendar_env):
+    earlier = _in(1)
+    sites.json[CF + "contest.list"] = cf_ok([
+        cf_contest(11, "Late Round", _in(2)), cf_contest(10, "Earlier Round", earlier)])
+    out = coding(action="schedule", site="codeforces", query="next")
+    assert "Earlier Round" in out and "Late Round" not in out
+    assert calendar_env[0].at == f"{earlier - timedelta(minutes=15):%Y-%m-%dT%H:%M}"
+    calendar_env.clear()
+    out = coding(action="schedule", site="codeforces", query="next")
+    assert out.startswith("Already") and "Reminder set" in out and len(calendar_env) == 1
+
+
+def test_schedule_checks_both_stores(sites, calendar_env, monkeypatch):
+    from app.agent.tools import reminders, calendar_events as cal
+
+    all_sites(sites)
+    monkeypatch.setattr(reminders, "remind_me", lambda **kw: "Reminder set")
+    out = coding(action="schedule", site="codeforces", query="next")
+    assert "couldn't verify the 15-minute reminder" in out and "Reminder set" not in out
+    monkeypatch.setattr(cal, "load", lambda: {"events": []})
+    out = coding(action="schedule", site="codeforces", query="next")
+    assert "couldn't verify the calendar" in out and not calendar_env
+
+
+def test_contest_retry_after_disk_failure_survives_restart(sites, calendar_env, tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from app.agent.tools import calendar_events, reminders
+    from app.routines import scheduler
+
+    def reopen():
+        return scheduler.RoutineScheduler(monitor=None, persona_provider=lambda: None,
+                                          state_path=tmp_path / "routines.json")
+
+    sched = reopen()
+    monkeypatch.setattr(reminders, "_scheduler", lambda: sched)
+    sites.json[CF + "contest.list"] = cf_ok([cf_contest(10, "Test   Round", _in(1))])
+
+    def schedule():
+        return coding(action="schedule", site="codeforces", query="next")
+
+    def fail(*args):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(scheduler, "write_text_atomic", fail)
+        result = schedule()
+        assert "Added" in result and "couldn't verify" in result and "Reminder set" not in result
+        assert sched.list() == []
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: schedule(), range(2)))
+    assert sum("Reminder set" in r for r in results) == 1
+    assert sum("Reminder already set" in r for r in results) == 1
+    assert len(calendar_events.load()["events"]) == 1
+    assert [r.message for r in reopen().list()] == ["Test Round starts in 15 minutes"]
+
+
 def test_scheduling_twice_does_not_stack_reminders(sites, calendar_env):
     all_sites(sites)
     coding(action="schedule", query="cf:2283")

@@ -2,6 +2,7 @@ import logging
 import os
 from typing import Optional
 
+from app.agent.study import parse_deck, quote_card_answers
 from app.agent.tools.doc_readers import kind_of
 from app.agent.tools.doc_writers import (BUILDABLE_EXTENSIONS, BuildError, build_document, picture_count, pictures_named,
                                         workspace_image_loader, write_bytes_atomic)
@@ -21,6 +22,7 @@ def write_file(
     project_id: Optional[str] = None,
     allow_outside: bool = False,
     append: bool = False,
+    user_message: Optional[str] = None,
 ) -> str:
     """
     Create, replace or append to a file. Set `reason` for the approval card.
@@ -57,11 +59,29 @@ def write_file(
     if path.exists() and not overwrite and not append:
         return f"Error: File '{file_path}' already exists and overwrite is set to False."
 
+    if (path.parent.name.lower() == "flashcards" and path.suffix.lower() == ".csv"
+            and content.lstrip("\ufeff").startswith("question,answer,box,due")
+            and parse_deck(content) is None):
+        content = quote_card_answers(content)
+        if parse_deck(content) is None:
+            return ("Error: invalid flashcard CSV. Separate question and answer with a comma, quote fields "
+                    "containing commas, then include box (1-5) and due (YYYY-MM-DD). No file changed.")
+
     # Word / Excel / PDF: built from the text first, so a failed build leaves any existing file untouched.
     document = None
     if path.suffix.lower() in BUILDABLE_EXTENSIONS:
         try:
             document = build_document(path.suffix, content, image_loader=workspace_image_loader(path, ws_root))
+            if path.suffix.lower() == ".pptx" and user_message:
+                from app.agent.action_checks import requested_slides
+                from io import BytesIO
+                from zipfile import ZipFile
+                count = requested_slides(user_message)
+                if count is not None:
+                    with ZipFile(BytesIO(document[0])) as deck:
+                        actual = sum(p.startswith("ppt/slides/slide") and p.endswith(".xml") for p in deck.namelist())
+                    if actual != count:
+                        return f"Error: generated {actual} slides, expected {count}. No file changed."
         except BuildError as e:
             return f"Error: could not build '{file_path}': {e}."
         except Exception as e:
@@ -83,6 +103,8 @@ def write_file(
         if document is not None:
             data, summary, note = document
             write_bytes_atomic(path, data)
+            if path.read_bytes() != data:
+                return f"Error: '{file_path}' was written but its contents could not be verified."
             logger.info("Successfully wrote %s (%d bytes) to '%s'", summary, len(data), path)
             result = f"Successfully wrote {summary} to '{file_path}'."
             if note:

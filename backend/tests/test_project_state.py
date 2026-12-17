@@ -197,6 +197,36 @@ def api_db(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_auto_explicit_plan_records_steps_and_decision_without_inference(ws, api_db):
+    class NoInference:
+        async def chat(self, **kwargs):
+            pytest.fail("an explicit plan should not require inference")
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api_db), base_url="http://test") as ac:
+        project = await ac.post("/api/projects", json={"name": "Plan test", "workspace_path": ws})
+        pid = project.json()["id"]
+        request = {"message": "First we will outline the plot next we will draw maps we have also decided that "
+                              "the river runs north", "session_id": str(uuid.uuid4()), "chat_mode": "WORKSPACE",
+                   "project_id": pid, "thinking": "auto"}
+        with use_model_client(NoInference()):
+            for _ in range(2):
+                response = await ac.post("/chat", json=request)
+                assert response.status_code == 200, response.text
+                assert "the river runs north" in response.text
+        sections = _sections(ws, pid)
+        assert sections["Next"] == ["- [ ] outline the plot", "- [ ] draw maps"]
+        assert len(sections["Decisions"]) == 1 and sections["Decisions"][0].endswith("the river runs north")
+
+
+def test_ordered_plan_excludes_questions_conditions_and_extra_requests():
+    from app.agent.project_capture import ordered_plan
+    plan = "First we'll sketch, then we'll paint. We decided that blue goes first"
+    assert len(ordered_plan(plan)) == 3
+    for suffix in ("?", " if it works", ". Please check the file.", " but don't save this"):
+        assert not ordered_plan(plan + suffix)
+
+
+@pytest.mark.asyncio
 async def test_a_chat_reads_project_md_once_and_the_next_chat_sees_edits(ws, api_db):
     app = api_db
 
@@ -262,6 +292,24 @@ class _Recorder:
         name, args = self.calls.pop(0) if self.calls else ("nothing_to_record", {})
         return {"message": {"role": "assistant", "content": "", "tool_calls": [
             {"id": f"c{self.requests}", "type": "function", "function": {"name": name, "arguments": args}}]}}
+
+
+@pytest.mark.asyncio
+async def test_partial_project_update_only_recovers_missing_decision(ws):
+    from app.agent.project_capture import capture_project_state, project_cue
+
+    message = "First we outline the story, next we animate. We have also decided that songs carry the story."
+    assert project_cue(message, {"set_now", "add_next"})
+    assert not project_cue(message, {"add_next", "add_decision"})
+    assert not project_cue("First we outline, next we animate", {"add_next"})
+    provider = _Recorder([
+        ("project_state", {"action": "add_decision", "text": "Songs carry the story"}),
+        ("project_state", {"action": "add_next", "text": "Outline the story"}),
+    ])
+    ctx = {"workspace_path": ws, "project_id": "p-cap", "session_id": "s", "chat_mode": "WORKSPACE"}
+    results = await capture_project_state(provider, "main", message, ctx, decision_only=True)
+    assert results == ["Added to Decisions."]
+    assert not _sections(ws, "p-cap")["Next"]
 
 
 @pytest.mark.asyncio

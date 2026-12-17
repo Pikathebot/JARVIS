@@ -112,9 +112,9 @@ def keep_point(rows: list[dict[str, Any]], keep_tokens: int, counter: Any) -> in
 
 async def write_summary(provider: Any, rows: list[dict[str, Any]], prior: Optional[str] = None,
                         focus: Optional[str] = None, model: str = "main") -> str:
-    from app.memory.thread_keeper import transcript
+    from app.memory.thread_keeper import SOURCE_RULE, transcript
 
-    prompt = SUMMARY_PROMPT.format(
+    prompt = SOURCE_RULE + "\n\n" + SUMMARY_PROMPT.format(
         focus=f"\nThe user asked the summary to focus on: {focus.strip()}\n" if focus and focus.strip() else "",
         prior=f"--- Summary of the part before this ---\n{prior.strip()}\n\n" if prior else "",
         transcript=transcript(rows),

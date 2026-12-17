@@ -52,9 +52,6 @@ HEAVY_TAG_PREFIXES = (
     "[heavy]",
     "/heavy",
     "heavy mode:",
-    "deep reason:",
-    "deep reasoning:",
-    "think step by step in detail:",
 )
 
 
@@ -210,7 +207,7 @@ class ModelRouter:
         # 3. AUTO Mode: Check prompt tags
         msg_lower = msg_clean.lower()
         for tag in HEAVY_TAG_PREFIXES:
-            if msg_lower.startswith(tag):
+            if msg_lower.startswith(tag) and (tag != "/heavy" or msg_lower == tag or msg_lower[len(tag)].isspace()):
                 if cloud_enabled:
                     target_model = requested_model or self.openrouter_heavy_model
                     decision = RoutingDecision(
@@ -232,30 +229,13 @@ class ModelRouter:
                     logger.info("[ModelRouter] %s", decision.reason)
                     return decision
 
-        # 4. AUTO Mode: Check heavy complexity heuristics
+        # Complexity can select local Main. Only an explicit Heavy request may go off-device.
         for pattern in HEAVY_TASK_PATTERNS:
             match = pattern.search(msg_clean)
             if match:
-                if cloud_enabled:
-                    target_model = requested_model or self.openrouter_heavy_model
-                    decision = RoutingDecision(
-                        mode="heavy",
-                        provider="openrouter",
-                        model=target_model,
-                        reason=f"Matched complex reasoning task pattern: '{match.group(0)}'."
-                    )
-                    logger.info("[ModelRouter] %s", decision.reason)
-                    return decision
-                else:
-                    provider, model, label = self._resolve_local_target(requested_model, prefer_fast=False)
-                    decision = RoutingDecision(
-                        mode="normal",
-                        provider=provider,
-                        model=model,
-                        reason=f"Matched complex task pattern '{match.group(0)}' (local {label})."
-                    )
-                    logger.info("[ModelRouter] %s", decision.reason)
-                    return decision
+                provider, model, label = self._resolve_local_target(requested_model, prefer_fast=False)
+                return RoutingDecision(mode="normal", provider=provider, model=model,
+                                       reason=f"Matched complex task pattern '{match.group(0)}' (local {label}).")
 
         # 5. Default AUTO Mode: Check coding/tools vs fast query
         is_coding_task = any(p.search(msg_clean) for p in CODING_AND_TOOL_PATTERNS)

@@ -4,13 +4,14 @@ import json
 import logging
 import re
 import time
+from pathlib import Path
 from typing import Any, AsyncIterator, Optional
 from urllib.parse import urlsplit
 import httpx
 from app.config import settings
 from app.agent.model_provider import ModelProvider
 from app.agent.tool_schema import convert_tool_to_openai_schema
-from app.agent.runtime_process_manager import RuntimeProcessManager, get_runtime_process_manager
+from app.agent.runtime_process_manager import REPO_ROOT, RuntimeProcessManager, get_runtime_process_manager, model_capabilities
 
 logger = logging.getLogger("jarvis.agent.llamacpp")
 
@@ -97,7 +98,6 @@ def _dump_payload(payload: dict[str, Any], stream: bool) -> None:
     try:
         import copy
         import time
-        from pathlib import Path
 
         out_dir = Path(target)
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -114,7 +114,7 @@ def _dump_payload(payload: dict[str, Any], stream: bool) -> None:
         logger.debug("Payload dump skipped: %s", exc)
 
 
-def _thinking_override(thinking: Optional[bool | str]) -> dict[str, Any]:
+def _thinking_override(thinking: Optional[bool | str], support: str = "effort") -> dict[str, Any]:
     """
     Per-request reasoning switch. llama-server applies ``chat_template_kwargs`` from the request
     body on top of the launch-time ``--chat-template-kwargs``, so one loaded model can answer a
@@ -123,9 +123,9 @@ def _thinking_override(thinking: Optional[bool | str]) -> dict[str, Any]:
     answer. None means "as launched". "low"/"high" also set ``reasoning_effort`` (Spark's
     template reads it; templates without it ignore the key).
     """
-    if thinking is None:
+    if thinking is None or support not in ("effort", "toggle"):
         return {}
-    if thinking in ("low", "high"):
+    if support == "effort" and thinking in ("low", "high"):
         return {"chat_template_kwargs": {"enable_thinking": True, "reasoning_effort": thinking}}
     return {"chat_template_kwargs": {"enable_thinking": bool(thinking)}}
 
@@ -196,8 +196,8 @@ class LlamaCppProvider(ModelProvider):
         }
 
     def _get_sampling_parameters(
-        self, profile: str = "general", custom_temp: Optional[float] = None, model_kind: str = "main"
-    ) -> dict[str, Any]:
+        self, profile: str = "general", custom_temp: Optional[float] = None, *, sampling_key: Optional[str]
+    ) -> tuple[dict[str, Any], str]:
         """
         Calibrated sampling parameters for Qwen3.5 per Unsloth guidance.
         - general: temp 0.7, top_p 0.8, top_k 20, min_p 0.0, presence_penalty 1.5
@@ -206,9 +206,11 @@ class LlamaCppProvider(ModelProvider):
         """
         prof = (profile or "general").strip().lower()
         coding = prof in ("coding", "code", "tool", "tools")
-        maker = self._maker_sampling(model_kind, "coding" if coding else "general")
+        maker = settings.llama_sampling_by_model.get(sampling_key)
+        if maker and any(isinstance(v, dict) for v in maker.values()):
+            maker = maker.get("coding" if coding else "general")
         if maker is not None:
-            return {**maker, **({} if custom_temp is None else {"temperature": custom_temp})}
+            return {**maker, **({} if custom_temp is None else {"temperature": custom_temp})}, "configured"
         if coding:
             params = {
                 "temperature": 0.6 if custom_temp is None else custom_temp,
@@ -225,23 +227,7 @@ class LlamaCppProvider(ModelProvider):
                 "min_p": 0.0,
                 "presence_penalty": 1.5,
             }
-        return params
-
-    def _maker_sampling(self, model_kind: str, profile: str = "general") -> Optional[dict[str, Any]]:
-        """The maker's sampling for the file serving (or about to serve) ``model_kind``, if listed;
-        an entry split by profile ("coding"/"general") gives the set for ``profile``."""
-        table = settings.llama_sampling_by_model
-        if not table:
-            return None
-        try:
-            path = self.process_manager.served_model or self.process_manager.resolve_model_path(model_kind)[0]
-        except Exception:
-            return None
-        name = path.name if path else ""
-        entry = next((v for k, v in table.items() if k.lower() in name.lower()), None)
-        if entry is not None and any(isinstance(v, dict) for v in entry.values()):
-            entry = entry.get(profile)  # split by profile; a missing one falls back to the Qwen values
-        return None if entry is None else dict(entry)
+        return params, "default"
 
     async def health_check(self) -> bool:
         """Probe GET /v1/models endpoint."""
@@ -323,7 +309,28 @@ class LlamaCppProvider(ModelProvider):
 
     async def _ensure_server_ready(self, model_kind: str = "main") -> None:
         """Verify server readiness and ensure the requested model is loaded."""
-        await self.process_manager.ensure_running(model_kind=model_kind)
+        if await self.process_manager.ensure_running(model_kind=model_kind) is False:
+            raise RuntimeError(f"Could not load {model_kind}")
+
+    async def _request_settings(self, slot, profile, temperature, thinking):
+        # A switch or governor fallback can change the actual file, even on a retry.
+        await self._ensure_server_ready(slot)
+        pm = self.process_manager
+        path = getattr(pm, "served_model", None)
+        name = path.name if isinstance(path, Path) else None
+        model_id = path.relative_to(REPO_ROOT).as_posix() if name and path.is_relative_to(REPO_ROOT) else None
+        projector = getattr(pm, "loaded_projector", None)
+        adjustment = getattr(pm, "launch_adjustment", None)
+        caps = model_capabilities(name or "")
+        sampling, source = self._get_sampling_parameters(profile, temperature, sampling_key=caps["sampling_key"])
+        override = _thinking_override(thinking, caps["reasoning"])
+        info = {"slot": slot, "model": name, "model_id": model_id, **caps, "profile": profile,
+                "projector": projector.name if isinstance(projector, Path) else None,
+                "sampling_source": source,
+                "context": getattr(pm, "served_ctx_size", None),
+                "fallback": bool(adjustment), "launch_step": adjustment["step"] if adjustment else "full" if name else None,
+                "sampling": sampling, "template": override.get("chat_template_kwargs", {})}
+        return {**sampling, **override}, info
 
     def _normalize_tool_calls(self, raw_tool_calls: Optional[list[dict[str, Any]]]) -> Optional[list[dict[str, Any]]]:
         """Normalize tool calls list to standard format with safely parsed arguments."""
@@ -400,14 +407,10 @@ class LlamaCppProvider(ModelProvider):
         req_timeout = timeout or self.timeout
         url = f"{self.base_url}/v1/chat/completions"
 
-        sampling = self._get_sampling_parameters(profile=profile, custom_temp=temperature, model_kind=target_model_kind)
-
         payload: dict[str, Any] = {
             "model": target_model_kind,
             "messages": _sanitize_messages_for_jinja(messages),
             "stream": False,
-            **sampling,
-            **_thinking_override(thinking),
             **_main_slot(),
         }
         response_limit = settings.llama_max_tokens if max_tokens is None else max_tokens
@@ -431,15 +434,16 @@ class LlamaCppProvider(ModelProvider):
         if isinstance(req_timeout, (int, float)):
             client_timeout = httpx.Timeout(connect=30.0, read=float(req_timeout), write=60.0, pool=None)
 
-        _dump_payload(payload, stream=False)
         # Attempt call with retry on connection failure
         for attempt in (1, 2):
             try:
-                await self._ensure_server_ready(target_model_kind)
+                options, _ = await self._request_settings(target_model_kind, profile, temperature, thinking)
+                request = {**payload, **options}
+                _dump_payload(request, stream=False)
                 async with httpx.AsyncClient(timeout=client_timeout) as client:
-                    resp = await client.post(url, json=payload, headers=self._get_headers())
-                    if resp.status_code != 200 and self._offload_images_if_overflow(payload, resp.status_code, resp.text):
-                        resp = await client.post(url, json=payload, headers=self._get_headers())
+                    resp = await client.post(url, json=request, headers=self._get_headers())
+                    if resp.status_code != 200 and self._offload_images_if_overflow(request, resp.status_code, resp.text):
+                        resp = await client.post(url, json=request, headers=self._get_headers())
                     if resp.status_code != 200:
                         raise RuntimeError(f"llama-server returned HTTP {resp.status_code}: {resp.text}")
                     data = resp.json()
@@ -447,7 +451,6 @@ class LlamaCppProvider(ModelProvider):
             except Exception as e:
                 if attempt == 1:
                     logger.warning("llama-server request failed on attempt 1 (%s). Ensuring server is running and retrying...", e)
-                    await self.process_manager.ensure_running(target_model_kind)
                 else:
                     logger.error("llama-server request failed on retry: %s", e)
                     raise RuntimeError(f"llama-server chat failed: {e}") from e
@@ -506,14 +509,10 @@ class LlamaCppProvider(ModelProvider):
         req_timeout = timeout or self.timeout
         url = f"{self.base_url}/v1/chat/completions"
 
-        sampling = self._get_sampling_parameters(profile=profile, custom_temp=temperature, model_kind=target_model_kind)
-
         payload: dict[str, Any] = {
             "model": target_model_kind,
             "messages": _sanitize_messages_for_jinja(messages),
             "stream": True,
-            **sampling,
-            **_thinking_override(thinking),
             **_main_slot(),
         }
         if reasoning_budget is not None:
@@ -534,9 +533,10 @@ class LlamaCppProvider(ModelProvider):
                 payload["tools"] = formatted_tools
                 payload["tool_choice"] = "auto"
 
-        _dump_payload(payload, stream=True)
         try:
-            await self._ensure_server_ready(target_model_kind)
+            options, inference = await self._request_settings(target_model_kind, profile, temperature, thinking)
+            payload.update(options)
+            _dump_payload(payload, stream=True)
         except Exception as e:
             logger.error("Failed to ensure llama-server running for stream: %s", e)
             yield {"event": "error", "message": str(e)}
@@ -692,6 +692,10 @@ class LlamaCppProvider(ModelProvider):
                 "reasoning": full_reasoning,
                 "tool_calls": final_tool_calls if final_tool_calls else None,
                 "timings": server_timings,
+                "inference": {**inference, "reasoning_chars": len(full_reasoning or ""),
+                              "requested_reasoning_budget_tokens": payload.get("reasoning_budget_tokens"),
+                              "requested_max_tokens": payload.get("max_tokens"),
+                              "tool_count": len(payload.get("tools", []))},
                 "ttft_ms": first_delta_ms,
             }
         }

@@ -61,6 +61,26 @@ def test_unreadable_times_are_refused(when):
     assert rem.parse_when(when, now=NOW) is None
 
 
+@pytest.mark.asyncio
+async def test_failed_save_does_not_publish_a_reminder(scheduler, monkeypatch):
+    from app.routers import routines
+
+    rem.remind_me("Original", "in 5 minutes")
+    original = scheduler.state_path.read_bytes()
+    monkeypatch.setattr(routines, "get_scheduler", lambda: scheduler)
+
+    def fail(*args):
+        raise PermissionError("read only")
+
+    monkeypatch.setattr(sched_mod, "write_text_atomic", fail)
+    assert rem.remind_me("New", "in 10 minutes").startswith("Error:")
+    with pytest.raises(routines.HTTPException) as exc:
+        await routines.create_routine(routines.RoutineCreateRequest(name="Morning", time="09:00"))
+    assert exc.value.status_code == 503
+    assert [r.message for r in scheduler.list()] == ["Original"]
+    assert scheduler.state_path.read_bytes() == original
+
+
 def test_set_list_and_cancel(scheduler):
     out = rem.remind_me("Stretch your legs", "in 20 minutes")
     assert out.startswith("Reminder set (") and "14:20 on Thu 01 Oct" in out

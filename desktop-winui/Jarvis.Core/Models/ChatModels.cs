@@ -67,6 +67,8 @@ public sealed class PendingConfirmation
 /// <see cref="BeforeStep"/> is how many tool steps came before it.</summary>
 public partial class ThinkingSegment : ObservableObject
 {
+    public bool IsImageProgress { get; init; }
+    public string ImageSummary { get; set; } = "Image processing stopped";
     public int BeforeStep { get; set; }
     public DateTimeOffset StartedAt { get; set; } = DateTimeOffset.Now;
 
@@ -170,10 +172,64 @@ public partial class ChatMessage : ObservableObject
     public List<string> ActiveSkills { get; set; } = new();
     public List<PendingConfirmation> PendingConfirmations { get; set; } = new();
 
+    /// <summary>One expandable activity line, independent of reasoning text and effort.</summary>
+    public void UpdateImageProgress(SseImageProgressEvent e)
+    {
+        if (!IsStreaming) return;
+        var part = e.Total > 1 ? $" {e.Index} of {e.Total}" : "";
+        var device = e.Device is "CPU" or "GPU" ? $" on {e.Device}" : "";
+        var line = e.Stage switch
+        {
+            "starting" => "Starting the image captioner",
+            "processing" => $"Reading image{part}{device}",
+            "described" => $"Image{part} described",
+            "failed" => $"Couldn’t read image{part}",
+            "timeout" => $"Image{part} timed out",
+            "unavailable" => "Image captioner unavailable",
+            "skipped" => $"Skipped image{part} · image limit reached",
+            "handoff" when e.Total > 1 => $"{e.Described} of {e.Total} images described · Waiting for the chat model",
+            "handoff" when e.Described == 0 => "Continuing without an image description",
+            "handoff" => "Image described · Waiting for the chat model",
+            _ => null,
+        };
+        if (line is null) return;
+        var segment = Thinking.LastOrDefault();
+        if (segment is not { IsImageProgress: true, IsActive: true })
+        {
+            EndThinking();
+            segment = new ThinkingSegment { BeforeStep = ToolSteps.Count, IsImageProgress = true, IsActive = true };
+            Thinking.Add(segment);
+        }
+        var first = segment.Text.Length == 0;
+        segment.Text += first ? line : "\n" + line;
+        segment.Status = e.Stage == "handoff" && e.Described == 0 && e.Total == 1
+            ? $"{segment.ImageSummary} · Continuing without it" : line;
+        if (e.Stage == "handoff")
+        {
+            if (e.Total > 1) segment.ImageSummary = $"{e.Described} of {e.Total} images described";
+            else if (e.Described == 1) segment.ImageSummary = "Image described";
+        }
+        else if (e.Stage is "timeout" or "failed" or "unavailable" or "skipped")
+            segment.ImageSummary = line;
+        if (first) TraceVersion++;
+    }
+
+    private void FinishImageProgress()
+    {
+        if (Thinking.LastOrDefault() is { IsImageProgress: true, IsActive: true } segment)
+            segment.Finish();
+    }
+
+    partial void OnIsStreamingChanged(bool value)
+    {
+        if (!value) FinishImageProgress();
+    }
+
     /// <summary>A chunk of streamed thinking: onto the open stretch, or a new one after a tool step.</summary>
     public void AppendThinking(string delta)
     {
         if (string.IsNullOrEmpty(delta)) return;
+        FinishImageProgress();
         ReasoningContent += delta;
         var open = Thinking.Count > 0 && Thinking[^1].IsActive ? Thinking[^1] : null;
         if (open is null)
@@ -193,6 +249,7 @@ public partial class ChatMessage : ObservableObject
     public void AppendToolDraft(string tool, string delta)
     {
         if (string.IsNullOrEmpty(delta)) return;
+        FinishImageProgress();
         if (Thinking.Count == 0 || !Thinking[^1].IsActive)
         {
             Thinking.Add(new ThinkingSegment { BeforeStep = ToolSteps.Count, IsActive = true });
@@ -207,7 +264,7 @@ public partial class ChatMessage : ObservableObject
     /// <summary>The narrator's line for the stretch being thought now (not over a call being written).</summary>
     public void SetThinkingStatus(string text)
     {
-        if (_draftTool is null && Thinking.Count > 0 && Thinking[^1].IsActive && !string.IsNullOrWhiteSpace(text))
+        if (_draftTool is null && Thinking.Count > 0 && !Thinking[^1].IsImageProgress && Thinking[^1].IsActive && !string.IsNullOrWhiteSpace(text))
         {
             Thinking[^1].Status = text;
         }
@@ -344,7 +401,7 @@ public sealed class ChatRequest
     [JsonPropertyName("new_topic")]
     public bool NewTopic { get; set; }
 
-    /// <summary>The composer's thinking level for a main-model turn: "off" | "low" | "high";
+    /// <summary>The composer's thinking level for a main-model turn: "auto" | "off" | "low" | "high";
     /// null = as the model was launched.</summary>
     public string? Thinking { get; set; }
 }

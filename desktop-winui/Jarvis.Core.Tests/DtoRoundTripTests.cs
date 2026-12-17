@@ -13,6 +13,7 @@ public class DtoRoundTripTests
         "\"session_id\":\"s1\",\"route_reason\":\"heuristic\",\"fallback_used\":false,\"compaction_performed\":true," +
         "\"active_skills\":[\"notes\"],\"tools_used\":[{\"name\":\"write_note\",\"ok\":true}],\"replace_content\":false," +
         "\"metrics\":{\"rounds\":2,\"tools\":1,\"ttft_ms\":410,\"tokens_per_second\":27.5,\"prompt_tokens\":1600," +
+        "\"inference\":[{\"template\":{\"enable_thinking\":true,\"reasoning_effort\":\"low\"}},{\"template\":{\"enable_thinking\":false}}]," +
         "\"cached_tokens\":1400,\"peak_tokens\":1900,\"nets\":[\"nudged\"]},\"compare_id\":null,\"turn_id\":\"t-9\"}";
 
     [Fact]
@@ -30,10 +31,32 @@ public class DtoRoundTripTests
         Assert.Single(done.ToolsUsed);
         Assert.NotNull(done.Metrics);
         Assert.Equal(2, done.Metrics!.Rounds);
+        Assert.Contains("Thinking Low / Off", TurnMetrics.Format(done.Model, done.Metrics));
         Assert.Equal(410, done.Metrics.TtftMs);
         Assert.Equal(27.5, done.Metrics.TokensPerSecond);
         Assert.Equal(1400, done.Metrics.CachedTokens);
         Assert.Equal(new[] { "nudged" }, done.Metrics.Nets);
+    }
+
+    [Theory]
+    [InlineData("low", "Low")]
+    [InlineData("high", "High")]
+    public void Footer_shows_resolved_effort_once_across_repeated_rounds(string effort, string label)
+    {
+        var round = new { template = new { enable_thinking = true, reasoning_effort = effort } };
+        var json = JsonSerializer.Serialize(new { model = "main", metrics = new { inference = new[] { round, round } } });
+        var done = JsonSerializer.Deserialize<SseDoneEvent>(json, JarvisJson.Options)!;
+        Assert.Equal($"main · Thinking {label}", TurnMetrics.Format(done.Model, done.Metrics));
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"inference":[]}""")]
+    [InlineData("""{"inference":[{"template":null}]}""")]
+    public void Footer_omits_effort_when_no_template_was_reported(string json)
+    {
+        var metrics = JsonSerializer.Deserialize<TurnMetrics>(json, JarvisJson.Options);
+        Assert.Equal("main", TurnMetrics.Format("main", metrics));
     }
 
     [Fact]

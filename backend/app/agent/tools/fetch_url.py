@@ -186,7 +186,13 @@ def fetch_url(url: str, max_chars: int = 8000, offset: int = 0) -> str:
             content_type = response.headers.get("content-type", "").lower()
 
             links: list[str] = []
-            if "application/pdf" in content_type or urlparse(current).path.lower().endswith(".pdf"):
+            if (host in {"export.arxiv.org", "arxiv.org", "www.arxiv.org"}
+                    and urlparse(current).path == "/api/query" and "xml" in content_type):
+                from app.agent.paper_evidence import atom_text
+                text = atom_text(bytes(body))
+                if not text:
+                    return "Error: Could not read the arXiv Atom feed."
+            elif "application/pdf" in content_type or urlparse(current).path.lower().endswith(".pdf"):
                 text = _pdf_text(bytes(body))
                 if text is None:
                     return (f"'{current}' is a PDF ({len(body) // 1024} KB). Its text can't be "

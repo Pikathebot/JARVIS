@@ -1,0 +1,403 @@
+/* Jarvis — generated from tokens.json */
+:root, [data-theme="dark"] {
+  --blue: #0a84ff; /* iOS systemBlue (high contrast: its increased-contrast variant). No longer the accent (2026-11-07, PLAN 4.34); kept as the reference the accents replaced. */
+  --cyan: #0077c8; /* Accent option 1 (the default): azure, one shade for fills and marks. Marks 3.6:1 dark, 4.2:1 light; high contrast uses a lighter 6cb6ff. Use through accent, not directly. */
+  --cyan-text: #3fa9f5; /* Accent 1 for links and coloured text, a lighter or deeper azure so it reads: 6.7:1 dark, 5.9:1 light. */
+  --cyan-fill: #0077c8; /* Accent 1 behind white labels (primary button, user bubble, segmented puck): on-accent white reads 4.7:1 (7:1+ high contrast). */
+  --amber: #b85500; /* Accent option 2: burnt amber, one shade for fills and marks. Marks 3.5:1 dark, 4.3:1 light. */
+  --amber-text: #ff9f4a; /* Accent 2 for links and coloured text: 8.4:1 dark, 6.7:1 light. */
+  --amber-fill: #b85500; /* Accent 2 behind white labels: on-accent white reads 4.7:1. */
+  --green: #30d158; /* iOS systemGreen. Toggle-on track; success in dark and high contrast. */
+  --orange: #ff9f0a; /* iOS systemOrange. Warning, running, needs approval. */
+  --red: #ff453a; /* iOS systemRed. Error, critical, offline, destructive. */
+  --yellow: #ffd60a; /* iOS systemYellow. Reserved: pinned items only. Never as text on light glass. */
+  --purple: #bf5af2; /* iOS systemPurple. Code keywords. */
+  --teal: #40c8e0; /* iOS systemTeal. Code types; the image-captioner sidecar in the governor. */
+  --gray: #8e8e93; /* iOS systemGray. Idle and unknown states, disabled icons. */
+  --label: #ffffff; /* Primary text: messages, titles, values. On glass-tint: 17.0:1 dark, 18.8:1 light, 21:1 high contrast. */
+  --label-secondary: #98989f; /* Secondary text: row details, section headers, field labels, footnotes. On glass-tint: 6.0:1 dark, 6.0:1 light, 12.5:1 high contrast. */
+  --label-tertiary: #6e6e73; /* Disabled text and decorative marks only, 3.3:1 on glass-tint (high contrast 9.5:1). Never for text the user has to read. */
+  --placeholder: #86868b; /* Text-field placeholders. 4.7:1 on glass-tint in dark and light. */
+  --glass-tint: #1c1c1e; /* What every GlassSlab tints toward (iOS secondarySystemBackground). Contrast figures in these notes are measured against it: the best case, reached at thick tint. */
+  --surface-code: #000000b3; /* Fenced code blocks inside assistant messages. */
+  --surface-avatar: #3a3a3c; /* Letter avatars behind label text (11:1 dark). */
+  --fill-primary: #7878805c; /* iOS systemFill. Pressed rows, slider rail. */
+  --fill-secondary: #78788052; /* iOS secondarySystemFill. Hovered rows, chips. */
+  --fill-tertiary: #7676803d; /* iOS tertiarySystemFill. Table headers, tool-step rows, meter tracks. */
+  --separator: #54545899; /* Hairlines between rows, markdown rules and table cells. Opaque 6.4:1 in high contrast. */
+  --outline: #ffffff26; /* The 1px edge of glass controls and cards. In high contrast it carries the shape (9.5:1), so draw it on every control there. */
+  --scrim: #00000066; /* Behind modal sheets; tapping it dismisses. */
+  --accent: var(--cyan); /* The user-chosen accent (Settings: Cyan or Amber; this file shows Cyan, Amber swaps the amber trio in). Selection, slider fill, meters, the streaming caret, focus, the orb. One shade for fills and marks. */
+  --accent-text: var(--cyan-text); /* Links and accent-coloured text (Amber: amber-text). 9.7:1 dark, 5.9:1 light, 11.6:1 high contrast for cyan. */
+  --accent-fill: var(--cyan-fill); /* Glass controls with white labels tint toward it: the primary button and the user's message bubble (Amber: amber-fill). on-accent reads 5.6:1 on it (9.4:1 high contrast) for cyan, 5.7:1 (9.2:1) for amber. */
+  --on-accent: #ffffff; /* Text and icons on accent-fill: white on both accents (4.7:1 and up). */
+  --focus-ring: var(--accent-text); /* 2px solid ring, 2px outside the control, on keyboard focus only. At least 3:1 on every glass tint. */
+  --status-success: var(--green); /* Completed, healthy, OK. Always with the word and the checkmark icon. Light is darkened from systemGreen to 4.8:1. */
+  --status-warning: var(--orange); /* Running, throttled, degraded, needs approval. With the word and the warning icon. Light uses iOS's increased-contrast orange (4.7:1). */
+  --status-error: var(--red); /* Failed, critical, offline, destructive actions. With the word and the error icon. 5.0:1 dark, 4.8:1 light. */
+  --status-info: var(--accent-text); /* Notice-level awareness remarks. */
+  --status-neutral: var(--label-secondary); /* Idle, unknown, queued. */
+  --toggle-on: var(--green); /* GlassToggle track when on, as iOS does. On light glass it is only 2.0:1, so the thumb position has to carry the state. Flagged, kept for fidelity. */
+  --toggle-off: #78788052; /* GlassToggle track when off. Dark and light follow iOS and sit close to the glass (1.5:1, 1.1:1), so the white thumb and its position carry the state; high contrast is 3.5:1 and adds the outline. */
+  --thumb: #ffffff; /* Toggle and slider thumbs at rest (opaque white; they turn into glass while held). */
+  --meter-normal: var(--accent); /* VRAM, GPU and context meters under their threshold. */
+  --meter-high: var(--status-warning); /* Meters past their soft limit (VRAM 88%, GPU 90%). */
+  --meter-critical: var(--status-error); /* Meters at the governor's eviction line. */
+  --meter-track: var(--fill-tertiary); /* The unfilled part of a meter. */
+  --window-close: #ff5f57; /* The close dot of the traffic-light window buttons (WindowControls). Fixed macOS colours in dark and light; high contrast uses the brighter system red. Told apart by position and glyph, never by hue alone. */
+  --window-minimize: #febc2e; /* The minimize dot of WindowControls. */
+  --window-maximize: #28c840; /* The maximize / restore dot of WindowControls. */
+  --window-control-inactive: #48484c; /* All three WindowControls dots while another window is in front; colour returns under the pointer. */
+  --window-control-glyph: #00000099; /* The minus, arrows and cross drawn on the WindowControls dots while any of them is hovered (always shown in high contrast). */
+  --syntax-string: var(--green); /* Code highlighter: strings, on surface-code. */
+  --syntax-number: var(--orange); /* Code highlighter: numbers. */
+  --syntax-keyword: var(--purple); /* Code highlighter: keywords. */
+  --syntax-type: var(--teal); /* Code highlighter: types and built-ins. */
+  --syntax-comment: var(--label-secondary); /* Code highlighter: comments. */
+  --shadow-panel: 0 8px 28px rgba(0, 0, 0, 0.32); /* Every GlassSlab. High contrast replaces depth with the outline. */
+  --shadow-control-rest: 0 2px 8px rgba(0, 0, 0, 0.18); /* Glass buttons and the segmented puck at rest. */
+  --shadow-control-lift: 0 2px 14px rgba(0, 0, 0, 0.32); /* A pressed control lifting (scale 1.06). */
+  --shadow-thumb: 0 2px 6px rgba(0, 0, 0, 0.28); /* Toggle and slider thumbs at rest. */
+}
+[data-theme="light"] {
+  --blue: #007aff;
+  --cyan: #0077c8;
+  --cyan-text: #005fa8;
+  --cyan-fill: #0077c8;
+  --amber: #b85500;
+  --amber-text: #8a4000;
+  --amber-fill: #b85500;
+  --green: #34c759;
+  --orange: #ff9500;
+  --red: #ff3b30;
+  --yellow: #ffcc00;
+  --purple: #af52de;
+  --teal: #30b0c7;
+  --gray: #8e8e93;
+  --label: #000000;
+  --label-secondary: #5b5b61;
+  --label-tertiary: #85858a;
+  --placeholder: #6c6c71;
+  --glass-tint: #f2f2f7;
+  --surface-code: #ffffffcc;
+  --surface-avatar: #d1d1d6;
+  --fill-primary: #78788033;
+  --fill-secondary: #78788029;
+  --fill-tertiary: #7676801f;
+  --separator: #3c3c434a;
+  --outline: #0000001a;
+  --scrim: #00000033;
+  --accent: var(--cyan);
+  --accent-text: var(--cyan-text);
+  --accent-fill: var(--cyan-fill);
+  --focus-ring: var(--accent-text);
+  --status-success: #1e7b34;
+  --status-warning: #c93400;
+  --status-error: #d70015;
+  --status-info: var(--accent-text);
+  --status-neutral: var(--label-secondary);
+  --toggle-on: var(--green);
+  --toggle-off: #e9e9eb;
+  --meter-normal: var(--accent);
+  --meter-high: var(--status-warning);
+  --meter-critical: var(--status-error);
+  --meter-track: var(--fill-tertiary);
+  --window-close: #ff5f57;
+  --window-minimize: #febc2e;
+  --window-maximize: #28c840;
+  --window-control-inactive: #d1d1d6;
+  --window-control-glyph: #00000099;
+  --syntax-string: #1e7b34;
+  --syntax-number: #c93400;
+  --syntax-keyword: #8944ab;
+  --syntax-type: #0b7285;
+  --syntax-comment: var(--label-secondary);
+  --shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.12);
+  --shadow-control-rest: 0 1px 4px rgba(0, 0, 0, 0.10);
+  --shadow-control-lift: 0 2px 12px rgba(0, 0, 0, 0.16);
+  --shadow-thumb: 0 2px 6px rgba(0, 0, 0, 0.18);
+}
+[data-theme="high-contrast"] {
+  --blue: #409cff;
+  --cyan: #6cb6ff;
+  --cyan-text: #6cb6ff;
+  --cyan-fill: #005fa8;
+  --amber: #ffc970;
+  --amber-text: #ffc970;
+  --amber-fill: #8a3f00;
+  --green: #30db5b;
+  --orange: #ffb340;
+  --red: #ff6961;
+  --yellow: #ffd426;
+  --purple: #da8fff;
+  --teal: #5de6ff;
+  --gray: #aeaeb2;
+  --label: #ffffff;
+  --label-secondary: #c7c7cc;
+  --label-tertiary: #aeaeb2;
+  --placeholder: #aeaeb2;
+  --glass-tint: #000000;
+  --surface-code: #000000;
+  --surface-avatar: #3a3a3c;
+  --fill-primary: #ffffff3d;
+  --fill-secondary: #ffffff29;
+  --fill-tertiary: #ffffff1f;
+  --separator: #8e8e93;
+  --outline: #aeaeb2;
+  --scrim: #000000b3;
+  --accent: var(--cyan);
+  --accent-text: var(--cyan-text);
+  --accent-fill: var(--cyan-fill);
+  --focus-ring: var(--accent-text);
+  --status-success: var(--green);
+  --status-warning: var(--orange);
+  --status-error: var(--red);
+  --status-info: var(--accent-text);
+  --status-neutral: var(--label-secondary);
+  --toggle-on: var(--green);
+  --toggle-off: #636366;
+  --meter-normal: var(--accent);
+  --meter-high: var(--status-warning);
+  --meter-critical: var(--status-error);
+  --meter-track: var(--fill-tertiary);
+  --window-close: #ff6961;
+  --window-minimize: #ffd426;
+  --window-maximize: #30db5b;
+  --window-control-inactive: #636366;
+  --window-control-glyph: #000000;
+  --syntax-string: var(--green);
+  --syntax-number: var(--orange);
+  --syntax-keyword: var(--purple);
+  --syntax-type: var(--teal);
+  --syntax-comment: var(--label-secondary);
+  --shadow-panel: none;
+  --shadow-control-rest: none;
+  --shadow-control-lift: none;
+}
+:root {
+  --space-2: 2px; /* Between a value and its caption. */
+  --space-4: 4px; /* Icon to label; badge padding (vertical). */
+  --space-8: 8px; /* Gap between floating panels; stack spacing in lists; badge padding (horizontal). */
+  --space-12: 12px; /* Row padding (horizontal); bubble padding (vertical 8, horizontal 12). */
+  --space-16: 16px; /* Panel content padding; label clearance inside buttons. */
+  --space-20: 20px; /* Between groups inside a panel. */
+  --space-24: 24px; /* Sheet padding. */
+  --space-32: 32px; /* Startup card padding; empty-state margins. */
+  --radius-6: 6px; /* Inline code, file-type tags. */
+  --radius-10: 10px; /* Rows and code blocks inside an 18px panel inset by 8. */
+  --radius-14: 14px; /* Cards inside a sheet; dropdown rows. */
+  --radius-18: 18px; /* Panels (sidebar, header, messages, composer, right panel) and message bubbles. */
+  --radius-26: 26px; /* Sheets, the workspace popover, the HUD, the startup card. */
+  --radius-pill: 9999px; /* Every control: buttons, toggles, segmented tracks, text fields, badges, avatars. */
+  --glass-clear-tint: 0.10; /* Clear glass: controls at rest over a panel. Frost 0. */
+  --glass-press-wash: 0.30; /* White wash on a pressed clear control: glass brightens when pressed, never darkens. */
+  --glass-regular-tint: 0.20; /* Regular glass in dark: panels and assistant bubbles (bubbles 0.30). */
+  --glass-regular-frost: 10px; /* Regular glass blur (bubbles 6). */
+  --glass-thick-tint: 0.62; /* Thick glass in dark: sheets, the popover, the HUD, anything whose XAML text must read over a busy desktop. */
+  --glass-thick-frost: 36px; /* Thick glass blur (popover 16). */
+  --glass-accent-tint: 0.80; /* Tint toward accent-fill for the primary button and the user bubble. Raised from 0.55 so white labels hold contrast; verify on device. */
+  --glass-light-regular-tint: 0.80; /* Regular glass in the light theme: black text over a dark desktop needs far more body than white text does. The floor adaptive tint starts from. */
+  --glass-light-thick-tint: 0.90; /* Thick glass in the light theme. */
+  --glass-adaptive-contrast: 4.5; /* Adaptive tint target, for every slab: the renderer measures the blurred desktop under the slab and raises its tint until label-secondary holds this ratio against the result (7 in high contrast). The safety net under appearance flipping, and the only mechanism on fixed-appearance slabs. Needs renderer work. */
+  --glass-flip-to-light: 0.55; /* Flipping slabs switch to light appearance when the mean relative luminance of the desktop under them rises above this. Starting value; tune on device. */
+  --glass-flip-to-dark: 0.40; /* Flipping slabs switch back to dark appearance when that luminance falls below this. The gap to glass-flip-to-light is the dead zone that stops flicker. */
+  --glass-flip-dwell: 300ms; /* The luminance must stay past a threshold this long before a slab flips, so dragging the window across a busy desktop doesn't strobe. */
+  --glass-flip-ease: 250ms; /* How long the glass tint takes to move to the new appearance. Text colours switch at the midpoint, when the tint is closest to neutral. */
+  --glass-hc-regular-tint: 0.75; /* Regular glass in high contrast. */
+  --glass-hc-thick-tint: 0.90; /* Thick glass in high contrast; frost unchanged, refraction halved. */
+  --glass-bezel: 10px; /* Width of the refracting rim on panels (controls: 0.55 of their radius). */
+  --glass-refraction: 6px; /* Rim displacement at rest (pressed controls: 13). */
+  --glass-specular: 0.5; /* Rim highlight strength (controls 0.7 rest, 1.1 pressed). */
+  --control-28: 28px; /* Row actions (remove, copy), avatars. */
+  --control-36: 36px; /* Header buttons, segmented tracks, sheet close buttons. */
+  --control-44: 44px; /* The composer and a sheet's primary button. */
+  --icon-12: 12px; /* Inside status badges. */
+  --icon-16: 16px; /* In rows and beside body text; the default. */
+  --icon-20: 20px; /* Header and composer buttons. */
+  --layer-desktop: 0; /* The live desktop capture; nothing publishes here. */
+  --layer-panel: 1; /* Every GlassSlab by default. */
+  --layer-control: 2; /* Controls inside a panel (slab layer + 1). */
+  --layer-popover: 3; /* The workspace popover; moving parts of panel controls. */
+  --layer-sheet: 4; /* Modal sheets and the startup card; their controls take 5 and 6. */
+  --font-display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-text: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-small: "Segoe UI Variable Small", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+  --font-touch: system-ui, -apple-system, "SF Pro Text", Roboto, "Segoe UI Variable Text", sans-serif;
+  --text-large-title: 700 28px/34px var(--font-display); /* Startup card name beside the mark. Once per screen at most. */
+  --text-title-1: 600 22px/28px var(--font-display); /* Markdown # in replies. */
+  --text-title-2: 600 20px/25px var(--font-display); /* Sheet titles; markdown ##. */
+  --text-title-3: 600 17px/22px var(--font-text); /* Sidebar app name beside the mark; markdown ###. */
+  --text-headline: 600 15px/20px var(--font-text); /* Awareness titles, confirmation titles, card titles; markdown ####. */
+  --text-message: 400 15px/22px var(--font-text); /* Chat message text on both sides, and the composer. */
+  --text-button-label: 600 14px/18px var(--font-text); /* GlassButton and GlassSegmented labels (drawn by DirectWrite on the glass). */
+  --text-body: 400 13px/18px var(--font-text); /* Sidebar rows, panel rows, settings values, detail lines. */
+  --text-body-emphasis: 600 13px/18px var(--font-text); /* Section headers (sentence case, label-secondary) and the selected row. */
+  --text-footnote: 400 12px/16px var(--font-text); /* Field labels above inputs, toggle captions, awareness details, hints. */
+  --text-caption: 400 11px/14px var(--font-small); /* Timestamps, file-type tags. The floor: nothing in Jarvis is smaller than 11px. */
+  --text-caption-emphasis: 600 11px/14px var(--font-small); /* Status badges. */
+  --text-metric: 600 22px/26px var(--font-display); /* HUD and governor readouts. Tabular numerals (WinUI Typography.NumeralAlignment="Tabular"). */
+  --text-data: 400 12px/16px var(--font-mono); /* Measured numbers: token counts, speeds, VRAM, context tiers, message metadata. */
+  --text-code-block: 400 13px/20px var(--font-mono); /* Fenced code in replies, on surface-code. */
+  --text-code-inline: 400 13px/18px var(--font-mono); /* Inline code in messages and tool arguments in confirmations, in accent-text. */
+  --text-touch-title: 600 20px/25px var(--font-touch); /* The phone app's one screen title (pairing, empty states). Phone and iPad only. */
+  --text-touch-headline: 600 17px/22px var(--font-touch); /* Approval card titles and sheet headers in the phone app. */
+  --text-touch-message: 400 16px/24px var(--font-touch); /* Chat text and the composer field in the phone app. 16px is the floor for any text field: iOS zooms the page into a smaller one. */
+  --text-touch-body: 400 15px/20px var(--font-touch); /* Rows, switch names and buttons in the phone app. */
+  --text-touch-footnote: 400 13px/18px var(--font-touch); /* Tool step rows, topic markers, captions under switches in the phone app. */
+  --text-touch-caption: 400 12px/16px var(--font-touch); /* The line under the composer. Nothing in the phone app is smaller than 12px. */
+}
+.large-title {
+  font-family: var(--font-display);
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.title-1 {
+  font-family: var(--font-display);
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.title-2 {
+  font-family: var(--font-display);
+  font-size: 20px;
+  line-height: 25px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.title-3 {
+  font-family: var(--font-text);
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.headline {
+  font-family: var(--font-text);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.message {
+  font-family: var(--font-text);
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.button-label {
+  font-family: var(--font-text);
+  font-size: 14px;
+  line-height: 18px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.body {
+  font-family: var(--font-text);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.body-emphasis {
+  font-family: var(--font-text);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.footnote {
+  font-family: var(--font-text);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.caption {
+  font-family: var(--font-small);
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.caption-emphasis {
+  font-family: var(--font-small);
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.metric {
+  font-family: var(--font-display);
+  font-size: 22px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.data {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.code-block {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.code-inline {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.touch-title {
+  font-family: var(--font-touch);
+  font-size: 20px;
+  line-height: 25px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.touch-headline {
+  font-family: var(--font-touch);
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.touch-message {
+  font-family: var(--font-touch);
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.touch-body {
+  font-family: var(--font-touch);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.touch-footnote {
+  font-family: var(--font-touch);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.touch-caption {
+  font-family: var(--font-touch);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  letter-spacing: 0;
+}

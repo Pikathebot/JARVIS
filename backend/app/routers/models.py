@@ -16,11 +16,13 @@ from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from app.agent import model_hub
+from app.agent.runtime_process_manager import model_capabilities
 from app.agent.model_catalog import REPO_ROOT, SLOTS, ModelCatalog, ModelInfo, get_model_catalog, to_dict
 
 logger = logging.getLogger("jarvis.routers.models")
 
 router = APIRouter(prefix="/api/models", tags=["models"])
+_selection_lock = asyncio.Lock()
 
 
 class ModelSelectRequest(BaseModel):
@@ -68,6 +70,7 @@ async def list_models():
     models = []
     for info in catalog.discover():
         entry = to_dict(info)
+        entry["capabilities"] = model_capabilities(Path(info.id).name)
         entry["fit"] = _local_fit(catalog, info, budget)
         models.append(entry)
 
@@ -84,6 +87,7 @@ async def list_models():
         # the launch ladder may have dropped the projector, halved the context, or (main only)
         # swapped in the fast model when the card was too full. None means "as configured".
         "served_model": manager.served_model.name if manager.served_model else None,
+        "capabilities": model_capabilities(manager.served_model.name) if manager.served_model else None,
         "served_ctx_size": manager.served_ctx_size,
         "launch_adjustment": manager.launch_adjustment,
         # Which launch profile the last launch started from, and why (PLAN 4.28): "as configured" until a
@@ -119,29 +123,32 @@ def _captioner_status() -> dict:
 async def select_model(req: ModelSelectRequest):
     """Points a slot at a model, and by default restarts llama-server onto it."""
     catalog = get_model_catalog()
-
+    if req.slot not in SLOTS:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown slot '{req.slot}'")
     try:
-        info = catalog.select(req.slot, req.model_id)
+        candidate = catalog.resolve_id(req.model_id)
     except ValueError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
 
-    activated = False
-    error: Optional[str] = None
-    if req.activate:
-        try:
-            activated = await _runtime_manager().reload(req.slot)
-        except Exception as exc:
-            # The selection is already persisted, so report the load failure without discarding
-            # the choice -- the user can retry, or pick something that fits in VRAM.
-            logger.error("Failed to load model '%s' into slot '%s': %s", req.model_id, req.slot, exc)
-            error = str(exc)
-
-    return {
-        "selected": to_dict(info),
-        "selection": catalog.selection(),
-        "activated": activated,
-        "error": error,
-    }
+    async with _selection_lock:
+        if req.activate:
+            manager = _runtime_manager()
+            previous = manager.current_model_kind
+            try:
+                if not await manager.ensure_running(req.slot, candidate=candidate) or manager.served_model != candidate:
+                    raise RuntimeError("The requested file did not load.")
+            except Exception as exc:
+                logger.warning("Could not activate %s: %s", candidate.name, exc)
+                error = f"{exc} The saved selection is unchanged."
+                if previous in SLOTS and not manager.is_running():
+                    try:
+                        await manager.ensure_running(previous)
+                    except Exception as recovery:
+                        error += f" Could not restart the previous model: {recovery}"
+                return {"selected": to_dict(catalog.describe(candidate)), "selection": catalog.selection(),
+                        "activated": False, "error": error}
+        info = catalog.select(req.slot, req.model_id)
+        return {"selected": to_dict(info), "selection": catalog.selection(), "activated": req.activate, "error": None}
 
 
 @router.delete("/select/{slot}")
@@ -151,7 +158,8 @@ async def clear_model_selection(slot: str):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown slot '{slot}'")
 
     catalog = get_model_catalog()
-    catalog.clear(slot)
+    async with _selection_lock:
+        catalog.clear(slot)
     return {"selection": catalog.selection()}
 
 

@@ -66,6 +66,13 @@ def test_relevant_passages_keep_the_matching_paragraph_of_a_long_page():
     assert sum(len(p) for p in kept) <= rs.PAGE_CHARS + rs.PASSAGE_CHARS
 
 
+def test_early_game_build_prefers_actionable_passages_to_navigation():
+    menus = "\n\n".join(f"Early game build guide {i} - good build for early game" for i in range(90))
+    advice = "For beginners, equip the blue ring for extra energy."
+    kept = rs.relevant_passages(menus + "\n\n" + advice, "What's a good build for the early game?")
+    assert any(advice in p for p in kept)
+
+
 def _hits(*urls):
     return [rs.Hit(f"Title {i}", u, f"snippet {i}") for i, u in enumerate(urls)]
 
@@ -152,7 +159,7 @@ def _orch():
     return AgentOrchestrator(memory_store=MemoryStore(session_factory=SessionLocal))
 
 
-async def _stream(orch, message, monkeypatch, pages):
+async def _stream(orch, message, monkeypatch, pages, *, thinking=None):
     monkeypatch.setattr(rs, "ddg_search", lambda q, news: _hits(*pages))
     monkeypatch.setattr(rs, "page_text", lambda url: f"{url} says: the Hell arc premieres in January 2027.")
     sent = {}
@@ -162,7 +169,7 @@ async def _stream(orch, message, monkeypatch, pages):
         yield {"event": "done", "data": {"response": "ok", "tools_used": kwargs.get("prior_tools") or []}}
     orch._run_provider_stream_loop = fake_loop
     events = [ev async for ev in orch.run_stream(message, session_id=f"r-{uuid.uuid4().hex[:6]}",
-                                                 chat_mode="FREEFORM", requested_model="main")]
+                                                 chat_mode="FREEFORM", requested_model="main", thinking_level=thinking)]
     content = sent["conversation_messages"][-1]["content"]
     text = content if isinstance(content, str) else " ".join(p.get("text", "") for p in content)
     return events, sent, text
@@ -182,6 +189,41 @@ async def test_a_recent_question_is_researched_before_the_model(monkeypatch):
     assert "WEB RESEARCH" not in sent["system_prompt"]
     # the loop gets the call, so the turn is tainted and the nudges know a tool ran
     assert [t["tool"] for t in sent["prior_tools"]] == ["research"]
+
+
+@pytest.mark.asyncio
+async def test_scoped_spelling_guidance_only_on_current_auto_turn(monkeypatch):
+    orch = _orch()
+    ask = "Find spelling mistakes in chapter 2 of book.pdf"
+    for message, level, expected in [(ask, "auto", True), (ask, "high", False),
+                                     ("Find typos throughout book.pdf", "auto", False),
+                                     ("Summarize chapter 2 of book.pdf", "auto", False)]:
+        _, sent, text = await _stream(orch, message, monkeypatch, [], thinking=level)
+        assert ("Check only the requested passage" in text) is expected
+        assert "Check only the requested passage" not in sent["system_prompt"]
+
+
+@pytest.mark.asyncio
+async def test_auto_reaction_followup_is_scoped_to_short_comments(monkeypatch):
+    orch = _orch()
+    comment = "The gameplay feels slow"
+    for message, level, expected in [(comment, "auto", True), (comment, "low", False),
+                                     (comment + ", suggest a build", "auto", False)]:
+        _, sent, text = await _stream(orch, message, monkeypatch, [], thinking=level)
+        assert ("Output only the question" in text) is expected
+        assert "Output only the question" not in sent["system_prompt"]
+
+
+@pytest.mark.asyncio
+async def test_game_comment_is_local_but_a_request_for_sources_can_research(monkeypatch):
+    orch = _orch()
+    comment = "The combat feels soft since the latest patch."
+    events, sent, text = await _stream(orch, comment, monkeypatch, ["https://a.example/game"])
+    assert not sent["prior_tools"] and not any(e["event"] == "tool_start" for e in events)
+    assert "sharing an impression" in text and "sharing an impression" not in sent["system_prompt"]
+    _, sent, text = await _stream(orch, comment + " Look up what changed.", monkeypatch, ["https://a.example/game"])
+    assert [t["tool"] for t in sent["prior_tools"]] == ["research"]
+    assert "Only fetch URLs supplied" in text and "sharing an impression" not in text
 
 
 @pytest.mark.asyncio

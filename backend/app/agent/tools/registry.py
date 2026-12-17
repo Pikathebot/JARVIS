@@ -414,7 +414,7 @@ class CalendarArgs(BaseModel):
     action: Literal["agenda", "find", "add", "move", "delete"] = Field(default="agenda")
     title: str = Field(default="", description="Event name (add, move)")
     when: str = Field(default="", description="Date/time or 'this week'; day alone is all-day for add")
-    duration: str = Field(default="", description="'1h' or '30m'")
+    duration: str = Field(default="", description="'1h' or '30m' for timed events. Include start time in when.")
     event: str = Field(default="", description="Event id or search words")
     repeat: str = Field(default="", description="'yearly', 'weekly mon wed until 2026-12-20' or empty")
     occurrence: str = Field(default="", description="Original YYYY-MM-DD for one weekly class (move/delete)")

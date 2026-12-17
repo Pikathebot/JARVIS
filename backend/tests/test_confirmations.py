@@ -27,6 +27,21 @@ def registry():
     return ConfirmationRegistry(timeout_seconds=60.0)
 
 
+@pytest.mark.parametrize("watcher", [False, True])
+def test_expired_action_leaves_a_scoped_outcome(registry, watcher):
+    from app.agent import recent_objects as ro
+    sid = f"expired-{watcher}"
+    item = dict(pending(), tool="delete_file", args={"file_path": "note.md"})
+    entry, = registry.ask(sid, [item], now=10)
+    if watcher:
+        registry.expire(now=80)
+    else:
+        assert not registry.filter_approvals([entry.action_id], sid, now=80)[0]
+    assert "expired" in ro.describe(sid) and "expired" in ro.last_delete_status(sid)
+    assert not ro.last_delete_status(sid + "other")
+    ro.forget(sid)
+
+
 # ------------------------------------------------------------------ registry
 
 def test_ask_records_a_deadline_and_a_speakable_description(registry):

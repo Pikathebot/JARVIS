@@ -13,6 +13,7 @@ import asyncio
 import json
 import logging
 import os
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -69,6 +70,7 @@ class RoutineScheduler:
         self.enabled = True
 
         self._routines: dict[str, Routine] = {}
+        self._write_lock = threading.RLock()
         self._task: Optional[asyncio.Task] = None
         self._running = False
         self._load_state()
@@ -85,14 +87,21 @@ class RoutineScheduler:
         except Exception as e:
             logger.warning("Could not read routine state from %s: %s", self.state_path, e)
 
-    def _save_state(self) -> None:
-        try:
-            write_text_atomic(
-                self.state_path,
-                json.dumps({"routines": [r.to_dict() for r in self._routines.values()]}, indent=2),
-            )
-        except Exception as e:
-            logger.warning("Could not persist routine state to %s: %s", self.state_path, e)
+    def _save_state(self, *, creating: Optional[Routine] = None) -> None:
+        # The polling loop and tool workers share one atomic-write temp file.
+        with self._write_lock:
+            routines = self._routines if creating is None else {**self._routines, creating.id: creating}
+            try:
+                write_text_atomic(
+                    self.state_path,
+                    json.dumps({"routines": [r.to_dict() for r in routines.values()]}, indent=2),
+                )
+            except Exception as e:
+                logger.warning("Could not persist routine state to %s: %s", self.state_path, e)
+                if creating is not None:
+                    raise
+            if creating is not None:
+                self._routines[creating.id] = creating
 
     # -------------------------------------------------------------- CRUD
 
@@ -104,8 +113,7 @@ class RoutineScheduler:
         return self._routines.get(routine_id)
 
     def create(self, routine: Routine) -> Routine:
-        self._routines[routine.id] = routine
-        self._save_state()
+        self._save_state(creating=routine)
         return routine
 
     def update(self, routine_id: str, **fields: Any) -> Optional[Routine]:

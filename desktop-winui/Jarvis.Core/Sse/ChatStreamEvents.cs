@@ -10,6 +10,7 @@ public sealed class ChatStreamCallbacks
 {
     public Action<SseTokenEvent>? OnToken { get; set; }
     public Action<SseReasoningEvent>? OnReasoning { get; set; }
+    public Action<SseImageProgressEvent>? OnImageProgress { get; set; }
     public Action<SseThinkingStatusEvent>? OnThinkingStatus { get; set; }
     public Action<SseCompactedEvent>? OnCompacted { get; set; }
     public Action<SseToolDraftEvent>? OnToolDraft { get; set; }

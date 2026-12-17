@@ -1,0 +1,27 @@
+<!-- @dsCard group="Surfaces" height=330 subtitle="Unprompted remarks" -->
+<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;font-family:var(--font-text);color:var(--label)}
+.desk{position:relative;min-height:330px;overflow:hidden;background:#2b3444;display:flex;align-items:flex-end;justify-content:flex-end;padding:24px;box-sizing:border-box}
+.desk::before{content:"";position:absolute;inset:0;background:
+ radial-gradient(circle at 16% 30%,#4d86c4 0 64px,transparent 65px),
+ radial-gradient(circle at 74% 72%,#c98a4f 0 84px,transparent 85px),
+ radial-gradient(circle at 52% 8%,#6fc3a4 0 44px,transparent 45px)}
+.desk>*{position:relative}
+.ic{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-style:normal;font-size:16px;line-height:1}
+.note{position:absolute;left:10px;bottom:6px;font:11px/14px var(--font-small);color:#ffffffb3}
+.stack{width:320px;display:flex;flex-direction:column;gap:8px}
+.all{align-self:flex-end;color:var(--label-secondary)}
+.card{display:flex;gap:8px;padding:10px 12px;border-radius:var(--radius-14);border:1px solid var(--c);
+ background:color-mix(in srgb,var(--c) 14%,var(--glass-tint))}
+.card .ic{color:var(--c);margin-top:2px}
+.card .tx{flex:1;display:flex;flex-direction:column;gap:2px}.card .tx .footnote{color:var(--label-secondary)}
+.x{font-size:12px;color:var(--label-secondary);padding:4px}
+</style></head><body><div class="desk">
+<div class="stack">
+ <span class="all footnote">Dismiss all (3)</span>
+ <div class="card" style="--c:var(--status-warning)"><i class="ic">&#xE7BA;</i><div class="tx"><span class="headline">Model downgraded</span><span class="footnote">Loaded without the image projector: 1.1 GB less VRAM was free</span></div><i class="ic x">&#xE711;</i></div>
+ <div class="card" style="--c:var(--status-info)"><i class="ic">&#xE946;</i><div class="tx"><span class="headline">Unread mail</span><span class="footnote">3 in Primary, from Amazon, Priya and Google</span></div><i class="ic x">&#xE711;</i></div>
+ <div class="card" style="--c:var(--status-error)"><i class="ic">&#xEA39;</i><div class="tx"><span class="headline">Backend stopped</span><span class="footnote">Restarting it now</span></div><i class="ic x">&#xE711;</i></div>
+</div>
+<span class="note">static rendition</span>
+</div></body></html>

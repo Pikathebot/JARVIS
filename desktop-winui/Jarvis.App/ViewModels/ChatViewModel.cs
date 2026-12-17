@@ -350,7 +350,7 @@ public partial class ChatViewModel : ObservableObject
         OnPropertyChanged(nameof(ThinkingLevel));
     }
 
-    /// <summary>The composer's thinking level, "off" | "low" | "high", kept per chat while the app runs.
+    /// <summary>The composer's thinking level, "auto" | "off" | "low" | "high", kept per chat while the app runs.
     /// Changing it re-reads the chat once: the level sits at the top of the model's prompt.</summary>
     public string ThinkingLevel => _thinkingBySession.TryGetValue(ActiveSessionId, out var level) ? level : DefaultThinking;
 
@@ -359,7 +359,7 @@ public partial class ChatViewModel : ObservableObject
 
     public void SetThinkingLevel(string level)
     {
-        if (level is not ("off" or "low" or "high") || level == ThinkingLevel)
+        if (level is not ("auto" or "off" or "low" or "high") || level == ThinkingLevel)
             return;
 
         _thinkingBySession[ActiveSessionId] = level;
@@ -629,6 +629,7 @@ public partial class ChatViewModel : ObservableObject
         {
             OnToken = e => Post(() => AppendToken(e.Delta)),
             OnReasoning = e => Post(() => _streamingMessage?.AppendThinking(e.Delta)),
+            OnImageProgress = e => Post(() => reply.UpdateImageProgress(e)),
             OnThinkingStatus = e => Post(() => _streamingMessage?.SetThinkingStatus(e.Text)),
             OnToolDraft = e => Post(() => _streamingMessage?.AppendToolDraft(e.Tool, e.ArgsDelta)),
             OnCompacted = e => Post(() => { if (_streamingMessage is { } reply) InsertCompacted(e, reply); }),

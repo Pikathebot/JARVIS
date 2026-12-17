@@ -26,7 +26,7 @@ public sealed class StreamChatOptions
     public string? VoiceRoute { get; init; }
     /// <summary>The Freeform thread: this message opens a new episode (New topic).</summary>
     public bool NewTopic { get; init; }
-    /// <summary>"off" | "low" | "high" from the composer; null = as launched.</summary>
+    /// <summary>"auto" | "off" | "low" | "high" from the composer; null = as launched.</summary>
     public string? Thinking { get; init; }
 
     public string? SystemPrompt { get; init; }
@@ -187,6 +187,9 @@ public sealed class ChatStreamClient
                     break;
                 case "reasoning":
                     callbacks.OnReasoning?.Invoke(Deserialize<SseReasoningEvent>(frame.Data));
+                    break;
+                case "image_progress":
+                    callbacks.OnImageProgress?.Invoke(Deserialize<SseImageProgressEvent>(frame.Data));
                     break;
                 case "thinking_status":
                     callbacks.OnThinkingStatus?.Invoke(Deserialize<SseThinkingStatusEvent>(frame.Data));

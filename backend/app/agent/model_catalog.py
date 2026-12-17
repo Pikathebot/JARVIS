@@ -212,7 +212,7 @@ class ModelCatalog:
         for path in sorted(self.models_dir.rglob("*.gguf")):
             if _is_projector(path) or _is_sidecar(path, self.models_dir) or _is_later_split_part(path):
                 continue
-            models.append(self._describe(path))
+            models.append(self.describe(path))
 
         models.sort(key=lambda m: (not m.recommended, m.name.lower()))
         return models
@@ -222,7 +222,7 @@ class ModelCatalog:
         if not self.models_dir.exists():
             return []
         return [
-            self._describe(path)
+            self.describe(path)
             for path in sorted(self.models_dir.rglob("*.gguf"))
             if _is_projector(path) and not _is_sidecar(path, self.models_dir)
         ]
@@ -253,7 +253,7 @@ class ModelCatalog:
             return False
         return depth <= 1
 
-    def _describe(self, path: Path) -> ModelInfo:
+    def describe(self, path: Path) -> ModelInfo:
         model_id = self._to_id(path)
         try:
             size = path.stat().st_size
@@ -317,7 +317,7 @@ class ModelCatalog:
         resolved = self.resolve_id(model_id)
         self._selection[slot] = self._to_id(resolved)
         self._save_state()
-        return self._describe(resolved)
+        return self.describe(resolved)
 
     def clear(self, slot: str) -> None:
         """Drops a slot's override so it falls back to the configured .env path."""

@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from typing import Any, Optional, List
+from typing import Any, Optional, List, Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     # with Ornith (a reasoning model) those quick turns were the careless ones -- "forget the previous
     # topic" answered "forgotten" with no call (device 2026-10-20) -- so the user chose thinking always.
     main_thinking_every_turn: bool = Field(default=True, alias="MAIN_THINKING_EVERY_TURN")
+    llama_reasoning_by_model: dict[str, Literal["effort", "toggle", "none"]] = Field(
+        default_factory=lambda: {"Spark-X2.6": "effort", "Qwen3.5": "toggle"},
+        alias="LLAMA_REASONING_BY_MODEL",
+    )
     # Per-slot override: the fast (4B) slot rambles more in its thinking block than the main (9B)
     # one does at the same setting, so it defaults to thinking off while main keeps it on. Falls
     # back to llama_chat_template_kwargs if unset.

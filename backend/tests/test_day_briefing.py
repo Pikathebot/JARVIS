@@ -168,14 +168,30 @@ def test_a_site_that_is_down_never_breaks_the_briefing(day, monkeypatch):
 
 
 def test_a_slow_judge_site_does_not_hold_up_the_briefing(day, monkeypatch):
+    import threading
     import time
     monkeypatch.setattr(settings, "codeforces_handle", "me")
     cp = _judges(monkeypatch)
     monkeypatch.setattr(cp, "BRIEFING_DEADLINE_S", 0.2)
-    monkeypatch.setattr(cp, "upcoming_contests", lambda *a: (time.sleep(1.5), ([], []))[1])
-    t = time.monotonic()
-    obs = db.build(Persona(), NOW)
-    assert time.monotonic() - t < 1.0 and "Lunch with Sam" in obs.detail and "Contest" not in obs.detail
+    release, finished = threading.Event(), threading.Event()
+    build_lines = cp._briefing_lines
+
+    def slow_lines(now):
+        try:
+            release.wait(timeout=2)
+            return build_lines(now)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(cp, "_briefing_lines", slow_lines)
+    try:
+        t = time.monotonic()
+        obs = db.build(Persona(), NOW)
+        assert time.monotonic() - t < 1.0 and "Lunch with Sam" in obs.detail and "Contest" not in obs.detail
+    finally:
+        # Finish the worker before pytest restores the real site clients and handles.
+        release.set()
+        assert finished.wait(timeout=3)
 
 
 

@@ -1,0 +1,216 @@
+{
+  "manifestVersion": 3,
+  "name": "Jarvis",
+  "namespace": "Jarvis",
+  "files": [
+    "assets/Logos/README.md",
+    "audit.md",
+    "components/AppLayout/README.md",
+    "components/ArtifactPanel/README.md",
+    "components/AwarenessToast/README.md",
+    "components/ContextLine/README.md",
+    "components/GlassButton/README.md",
+    "components/GlassSegmented/README.md",
+    "components/GlassSlab/README.md",
+    "components/GlassSlider/README.md",
+    "components/GlassTextField/README.md",
+    "components/GlassToggle/README.md",
+    "components/Hud/README.md",
+    "components/IconSet/README.md",
+    "components/MemoryLine/README.md",
+    "components/MessageBubble/README.md",
+    "components/MetricReadout/README.md",
+    "components/Mobile/README.md",
+    "components/Orb/README.md",
+    "components/ProjectPage/README.md",
+    "components/SettingsCard/README.md",
+    "components/StatusPopover/README.md",
+    "components/Thinking/README.md",
+    "components/Thread/README.md",
+    "components/ToolStepRow/README.md",
+    "components/TrayPopup/README.md",
+    "components/WindowControls/README.md",
+    "migration.md",
+    "tokens.css"
+  ],
+  "libraries": [],
+  "components": [
+    {
+      "name": "AppLayout",
+      "group": "Layouts",
+      "summary": "AppLayout is the proposed main window: a glass sidebar, one reading surface, controls floating as capsules, and the model and hardware state behind a single st…"
+    },
+    {
+      "name": "ArtifactPanel",
+      "group": "Surfaces",
+      "summary": "ArtifactPanel is the right-hand pane (the inspector of AppLayout): where an artifact Jarvis made is read, compared with its earlier versions, and taken out of…"
+    },
+    {
+      "name": "AwarenessToast",
+      "group": "Surfaces",
+      "summary": "AwarenessToast is how anything Jarvis says unprompted appears: a small card in the bottom-right stack, the same thing it may also say aloud."
+    },
+    {
+      "name": "ContextLine",
+      "group": "Instrument",
+      "summary": "ContextLine is the one line in the chat header that says how full the model's context is, and what is in it; pressing it opens the details."
+    },
+    {
+      "name": "GlassButton",
+      "group": "Controls",
+      "summary": "GlassButton is a capsule of clear glass with a label drawn on the glass; it brightens and lifts when pressed."
+    },
+    {
+      "name": "GlassSegmented",
+      "group": "Controls",
+      "summary": "GlassSegmented is a capsule track with a glass puck that slides between options and can be dragged."
+    },
+    {
+      "name": "GlassSlab",
+      "group": "Surfaces",
+      "summary": "GlassSlab is the pane of liquid glass every surface in Jarvis is made of: sidebar, header, messages, composer, bubbles, sheets, popover and HUD."
+    },
+    {
+      "name": "GlassSlider",
+      "group": "Controls",
+      "summary": "GlassSlider is a thin rail with an accent fill and a white capsule thumb that lifts into a lens and stretches while dragged."
+    },
+    {
+      "name": "GlassTextField",
+      "group": "Controls",
+      "summary": "GlassTextField is a capsule of regular glass around a borderless WinUI TextBox: the composer, and every field in a sheet."
+    },
+    {
+      "name": "GlassToggle",
+      "group": "Controls",
+      "summary": "GlassToggle is the iOS 26 switch: an opaque capsule track with a white thumb that turns into a refracting lens while held."
+    },
+    {
+      "name": "Hud",
+      "group": "Surfaces",
+      "summary": "Hud is the Ctrl+Shift+J overlay: a 460 × 108 always-on-top glass card with its own voice session, for talking to Jarvis without opening the main window."
+    },
+    {
+      "name": "IconSet",
+      "group": "Foundations",
+      "summary": "IconSet is Jarvis's icon vocabulary: Segoe Fluent Icons glyphs, one per role, replacing the emoji and text glyphs."
+    },
+    {
+      "name": "MemoryLine",
+      "group": "Chat",
+      "summary": "MemoryLine is the line Jarvis leaves in the chat when it remembers or forgets something, with Undo, so a memory never changes unnoticed."
+    },
+    {
+      "name": "MessageBubble",
+      "group": "Chat",
+      "summary": "MessageBubble renders one chat turn: the user's on accent glass on the right, Jarvis's on regular glass on the left with rendered markdown."
+    },
+    {
+      "name": "MetricReadout",
+      "group": "Instrument",
+      "summary": "MetricReadout shows one measured quantity as an instrument: a label, a tabular value with its unit, and a meter."
+    },
+    {
+      "name": "Mobile",
+      "group": "Remote",
+      "summary": "Mobile is Jarvis on the user's Android phone and iPad: a web app the PC serves over the user's own Tailscale network, installed to the home screen, that talks…"
+    },
+    {
+      "name": "Orb",
+      "group": "Surfaces",
+      "summary": "Orb is Jarvis's presence: a small arc-reactor-and-plasma mark that is calm at rest and comes alive when Jarvis is working, plus a matching glow line on the com…"
+    },
+    {
+      "name": "ProjectPage",
+      "group": "Surfaces",
+      "summary": "ProjectPage is the page a workspace opens to, like a Claude Project: its instructions, its living state (PROJECT.md), what Jarvis remembers for it, its files a…"
+    },
+    {
+      "name": "SettingsCard",
+      "group": "Surfaces",
+      "summary": "SettingsCard is the building block of the Settings sheet: a section header over a grouped card of rows, the way iOS Settings groups them."
+    },
+    {
+      "name": "StatusBadge",
+      "group": "Chat"
+    },
+    {
+      "name": "StatusPopover",
+      "group": "Instrument",
+      "summary": "StatusPopover is what the status pill opens: the loaded model and its state, VRAM and GPU meters, the Governor and Game mode switches, which model answers, and…"
+    },
+    {
+      "name": "Thinking",
+      "group": "Chat",
+      "summary": "Thinking is one stretch of the model's reasoning, shown inline in Jarvis's reply where it happened: a quiet line that says what it is doing while it thinks and…"
+    },
+    {
+      "name": "Thread",
+      "group": "Chat",
+      "summary": "Thread is how Freeform's one continuing conversation is laid out: day dividers and topic markers in the transcript, a digest card where Jarvis picked up from e…"
+    },
+    {
+      "name": "ToolStepRow",
+      "group": "Chat",
+      "summary": "ToolStepRow is one tool call in Jarvis's reply: a single line that says what ran and how it went, opening to the arguments and the result."
+    },
+    {
+      "name": "TrayPopup",
+      "group": "Windows",
+      "summary": "TrayPopup is the tray icon's popup: who Jarvis is and what state it is in, the two numbers the governor watches, the Game mode and Governor switches, and the e…"
+    },
+    {
+      "name": "WindowControls",
+      "group": "Controls",
+      "summary": "WindowControls are the traffic-light window buttons: three 14px dots in place of the system caption buttons, in Windows order (minimize, maximize, close) at th…"
+    }
+  ],
+  "assetGroups": [
+    {
+      "name": "Logos",
+      "tile": "l",
+      "order": [
+        "jarvis-app-tile.svg",
+        "jarvis-mark.svg",
+        "jarvis-mark-on-light.svg"
+      ],
+      "files": [
+        {
+          "path": "assets/Logos/jarvis-app-tile.svg",
+          "id": "c539263024c4b546b06f6e30ce344534"
+        },
+        {
+          "path": "assets/Logos/jarvis-mark.svg",
+          "id": "b457a2560e230673e4814b2f1e58c0f4"
+        },
+        {
+          "path": "assets/Logos/jarvis-mark-on-light.svg",
+          "id": "2e4b77d626c3e77449a1173dcd7f992c"
+        }
+      ]
+    }
+  ],
+  "storage": {
+    "files": {
+      "assets/Logos/jarvis-app-tile.svg": {
+        "store": "blob",
+        "id": "c539263024c4b546b06f6e30ce344534",
+        "bytes": 1006,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/jarvis-mark-on-light.svg": {
+        "store": "blob",
+        "id": "2e4b77d626c3e77449a1173dcd7f992c",
+        "bytes": 731,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/jarvis-mark.svg": {
+        "store": "blob",
+        "id": "b457a2560e230673e4814b2f1e58c0f4",
+        "bytes": 712,
+        "type": "image/svg+xml"
+      }
+    },
+    "blobBytesUsed": 2449
+  }
+}

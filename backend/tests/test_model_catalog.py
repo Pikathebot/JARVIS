@@ -160,6 +160,8 @@ def test_list_endpoint_returns_recommended_first(client, catalog):
     assert len(body["projectors"]) == 2
     four_b = next(m for m in body["models"] if m["directory"].endswith("qwen3.5-4b"))
     assert four_b["projector"].endswith("qwen3.5-4b/mmproj-F16.gguf")
+    assert four_b["capabilities"]["reasoning"] == "toggle"
+    assert four_b["capabilities"]["tools"] == "unverified"
     assert body["slots"] == ["main", "fast"]
     assert body["selection"] == {"main": None, "fast": None}
 
@@ -190,20 +192,27 @@ def test_select_endpoint_rejects_a_projector(client, catalog):
     assert "projector" in response.json()["detail"]
 
 
-def test_select_endpoint_reports_a_load_failure_but_keeps_the_choice(client, catalog, monkeypatch):
-    """A model that will not load is still remembered, so the user can retry rather than
-    having their selection silently discarded."""
+def test_select_endpoint_keeps_previous_choice_on_failure(client, catalog, monkeypatch):
     import app.routers.models as models_router
 
-    class _Failing:
-        current_model_kind = None
-        is_externally_managed = False
+    previous, target = catalog.discover()[:2]
+    catalog.select("main", previous.id)
+    calls = []
 
-        async def reload(self, kind):
+    class _Failing:
+        current_model_kind = "main"
+
+        def is_running(self):
+            return False
+
+        async def ensure_running(self, kind, *, candidate=None):
+            calls.append(candidate)
+            assert catalog.selected(kind) == previous.id
+            if candidate is None:
+                return True
             raise RuntimeError("llama-server exited prematurely with code 1 during startup.")
 
     monkeypatch.setattr(models_router, "_runtime_manager", lambda: _Failing())
-    target = catalog.discover()[0]
 
     body = client.post(
         "/api/models/select",
@@ -212,7 +221,21 @@ def test_select_endpoint_reports_a_load_failure_but_keeps_the_choice(client, cat
 
     assert body["activated"] is False
     assert "code 1" in body["error"]
-    assert catalog.selected("main") == target.id
+    assert catalog.selected("main") == body["selection"]["main"] == previous.id
+    assert calls == [catalog.resolve_id(target.id), None]
+
+
+@pytest.mark.parametrize("fallback", [True, False])
+def test_switch_commits_only_the_file_actually_served(client, catalog, monkeypatch, fallback):
+    import app.routers.models as models_router
+    from unittest.mock import AsyncMock, Mock
+    target, other = catalog.discover()[:2]
+    manager = Mock(current_model_kind=None, served_model=catalog.resolve_id((other if fallback else target).id))
+    manager.ensure_running = AsyncMock(return_value=True)
+    monkeypatch.setattr(models_router, "_runtime_manager", lambda: manager)
+    body = client.post("/api/models/select", json={"slot": "fast", "model_id": target.id}).json()
+    assert body["activated"] == (not fallback)
+    assert body["selection"]["fast"] == (None if fallback else target.id)
 
 
 def test_clear_endpoint_drops_the_override(client, catalog):

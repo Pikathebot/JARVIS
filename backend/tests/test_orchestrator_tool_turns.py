@@ -440,6 +440,7 @@ def test_turn_metrics_from_llama_server_timings():
     p = m.payload([{"tool": "read_file"}])
     # first-token time and prompt / cache from round one; speed over every round
     assert p == {"rounds": 2, "tools": 1, "ttft_ms": 413, "tokens_per_second": 27.0,
+                 "generated_tokens": 54, "inference": [],
                  "prompt_tokens": 1630, "cached_tokens": 1400, "peak_tokens": p["peak_tokens"],
                  "nets": ["claim-checked"]}
     assert p["peak_tokens"] >= 1630  # the largest request of the turn (PLAN 4.25)
@@ -523,6 +524,8 @@ def test_the_offered_tool_set_is_fixed_per_space():
     ("Let me check your calendar.", True),
     # offers, plain answers and long answers that merely mention checking are not
     ("Shall I check the rest of the week?", False),
+    ("Once it's over, ask and I'll look at the technique itself.", False),
+    ("Ask me again and I will check. I'll fetch the calendar now.", True),
     ("I'll check it if you want.", False),
     ("Nothing on the calendar for today.", False),
     ("Checking the docs, the flag was added in 3.12. " + "More detail follows here. " * 12, False),

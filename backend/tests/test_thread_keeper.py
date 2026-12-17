@@ -136,6 +136,19 @@ def test_the_first_episode_of_the_day_carries_the_briefing(store):
     assert day_briefing.briefing_text(today) and not day_briefing.briefing_text(today.replace(year=2000))
 
 
+def test_game_speculation_does_not_become_a_summary_fact():
+    rows = [
+        {"role": "user", "content": "The combat feels soft."},
+        {"role": "assistant", "content": "It is a 2D game."},
+        {"role": "user", "content": "What about a build?"},
+        {"role": "tool", "name": "research", "content": "Verified guide"},
+        {"role": "assistant", "content": "Try this guide."},
+    ]
+    text = transcript(rows)
+    assert "combat feels soft" in text and "2D" not in text
+    assert "Verified guide" in text and "Try this guide" in text
+
+
 def test_transcript_clips_tool_output_and_keeps_the_words():
     rows = [
         {"role": "user", "content": "read the log", "created_at": time.time()},

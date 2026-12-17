@@ -108,7 +108,10 @@ def remind_me(text: str, when: str, repeat: str = "once") -> str:
         # Already past today's minute: the daily schedule starts tomorrow.
         if at.date() > _now().date():
             routine.last_fired_date = _now().strftime("%Y-%m-%d")
-    _scheduler().create(routine)
+    try:
+        _scheduler().create(routine)
+    except OSError:
+        return "Error: I couldn't save the reminder. It wasn't scheduled."
     return f"Reminder set ({routine.id}): \"{message}\" {_describe(routine)}."
 
 

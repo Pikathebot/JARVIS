@@ -78,7 +78,10 @@ async def create_routine(req: RoutineCreateRequest) -> dict[str, Any]:
         days=sorted({d for d in req.days if 0 <= d <= 6}),
         enabled=req.enabled,
     )
-    get_scheduler().create(routine)
+    try:
+        get_scheduler().create(routine)
+    except OSError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Could not save the routine.") from exc
     return routine.to_dict()
 
 

@@ -1,0 +1,62 @@
+<!-- @dsCard group="Surfaces" height=620 subtitle="Right pane: artifacts, versions, diff" -->
+<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;font-family:var(--font-text);color:var(--label)}
+.desk{position:relative;min-height:620px;overflow:hidden;background:#2b3444;display:flex;gap:18px;justify-content:center;align-items:flex-start;padding:20px;box-sizing:border-box;flex-wrap:wrap}
+.panel{width:380px;box-sizing:border-box;border-radius:var(--radius-18);background:color-mix(in srgb,var(--glass-tint) 94%,transparent);box-shadow:var(--shadow-panel),inset 0 0 0 1px var(--outline);display:flex;flex-direction:column;overflow:hidden;height:580px;position:relative}
+.panel .grip{position:absolute;left:0;top:0;bottom:0;width:6px;cursor:col-resize}
+.ic{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-style:normal;font-size:16px;line-height:1}
+.hd{padding:16px 16px 8px;display:flex;align-items:flex-start;gap:8px}
+.hd .t{flex:1;min-width:0;display:flex;flex-direction:column}
+.hd .t .body-emphasis{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hd .t .footnote{color:var(--label-secondary)}
+.ib{width:32px;height:32px;border-radius:16px;display:flex;align-items:center;justify-content:center;color:var(--label-secondary)}
+.ver{margin:0 16px;display:inline-flex;align-items:center;gap:6px;align-self:flex-start;height:26px;padding:0 10px;border-radius:13px;background:var(--fill-tertiary);font:12px/16px var(--font-small)}
+.seg{margin:10px 16px 0;display:flex;background:var(--fill-tertiary);border-radius:var(--radius-10);padding:2px}
+.seg span{flex:1;text-align:center;padding:5px 0;border-radius:8px;font:13px/18px var(--font-text);color:var(--label-secondary)}
+.seg span.on{background:var(--fill-secondary);color:var(--label)}
+.acts{margin:6px 12px 0;display:flex;gap:2px}
+.body{flex:1;overflow:hidden;padding:8px 20px 16px;font:15px/22px var(--font-text)}
+.body h3{font:600 17px/24px var(--font-text);margin:10px 0 4px}
+.body p{margin:6px 0}
+.body ul{margin:6px 0;padding-left:20px}
+.code{background:var(--surface-code);border-radius:var(--radius-10);padding:10px 12px;font:12px/18px "Cascadia Mono",Consolas,monospace;margin:8px 0}
+.k{color:var(--syntax-keyword)}.s{color:var(--syntax-string)}.c{color:var(--syntax-comment)}
+.diff{font:12px/20px "Cascadia Mono",Consolas,monospace;padding:8px 0}
+.diff div{display:flex;padding:0 12px}
+.diff .g{width:18px;color:var(--label-tertiary);flex:none}
+.diff .add{background:color-mix(in srgb,var(--status-success) 14%,transparent)}
+.diff .del{background:color-mix(in srgb,var(--status-error) 14%,transparent);text-decoration:line-through;text-decoration-color:var(--label-tertiary)}
+.diff .fold{color:var(--label-tertiary);justify-content:center;font:12px/22px var(--font-small)}
+.note{position:absolute;right:10px;bottom:6px;font:11px/14px var(--font-small);color:#ffffffb3}
+</style></head><body><div class="desk">
+
+<div class="panel"><span class="grip"></span>
+ <div class="hd"><div class="t"><span class="body-emphasis">Weekly plan</span><span class="footnote">Markdown</span></div><span class="ib" title="Keep open in chats without artifacts"><i class="ic" style="font-size:12px">&#xE718;</i></span><span class="ib"><i class="ic" style="font-size:12px">&#xE711;</i></span></div>
+ <span class="ver">Version 3 of 3 <i class="ic" style="font-size:10px">&#xE70D;</i></span>
+ <div class="seg"><span class="on">Rendered</span><span>Source</span><span>Changes</span></div>
+ <div class="acts"><span class="ib" title="Copy"><i class="ic">&#xE8C8;</i></span><span class="ib" title="Save as file"><i class="ic">&#xE74E;</i></span><span class="ib" title="Open in default app"><i class="ic">&#xE8A7;</i></span><span class="ib" title="Ask Jarvis to edit it"><i class="ic">&#xE70F;</i></span></div>
+ <div class="body">
+  <h3>This week</h3>
+  <p>Three things matter before Friday.</p>
+  <ul><li>Finish the lab report</li><li>Submit the contest practice set</li><li>Back up the project folder</li></ul>
+  <div class="code"><span class="c"># daily check</span><br><span class="k">def</span> today(): <span class="k">return</span> <span class="s">"plan.md"</span></div>
+ </div>
+</div>
+
+<div class="panel"><span class="grip"></span>
+ <div class="hd"><div class="t"><span class="body-emphasis">Weekly plan</span><span class="footnote">Markdown</span></div><span class="ib" title="Pinned" style="color:var(--accent)"><i class="ic" style="font-size:12px">&#xE718;</i></span><span class="ib"><i class="ic" style="font-size:12px">&#xE711;</i></span></div>
+ <span class="ver">Version 3 of 3 <i class="ic" style="font-size:10px">&#xE70D;</i></span>
+ <div class="seg"><span>Rendered</span><span>Source</span><span class="on">Changes</span></div>
+ <div class="acts"><span class="ib"><i class="ic">&#xE8C8;</i></span><span class="ib"><i class="ic">&#xE74E;</i></span><span class="ib"><i class="ic">&#xE8A7;</i></span><span class="ib"><i class="ic">&#xE70F;</i></span></div>
+ <div class="diff">
+  <div class="fold">12 unchanged lines</div>
+  <div class="del"><span class="g">&minus;</span>Finish the lab report by Thursday</div>
+  <div class="add"><span class="g">+</span>Finish the lab report</div>
+  <div class="add"><span class="g">+</span>Submit the contest practice set</div>
+  <div><span class="g"></span>Back up the project folder</div>
+  <div class="fold">8 unchanged lines</div>
+ </div>
+</div>
+
+<span class="note">static rendition &middot; real panel is XAML</span>
+</div></body></html>

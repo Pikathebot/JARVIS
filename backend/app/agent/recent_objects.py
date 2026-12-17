@@ -36,6 +36,7 @@ class Entry:
     obj: str
     ok: bool
     declined: bool = False
+    expired: bool = False
 
 
 @dataclass
@@ -82,6 +83,16 @@ def begin_turn(session_id: str) -> None:
         _sessions.setdefault(session_id, _Session()).turn += 1
 
 
+def last_turn_read_deck(session_id: str) -> bool:
+    with _lock:
+        session = _sessions.get(session_id)
+        if not session or not session.entries:
+            return False
+        last = session.entries[-1]
+        return (last.turn == session.turn - 1 and last.ok and last.tool == "read_file"
+                and last.obj.startswith("flashcards/"))
+
+
 def record(session_id: str, item: dict[str, Any]) -> None:
     """One executed tool call, as the loops put it in ``tools_used`` ({tool, args, status|result})."""
     tool = str(item.get("tool") or item.get("name") or "")
@@ -93,14 +104,29 @@ def record(session_id: str, item: dict[str, Any]) -> None:
         s.entries.append(Entry(s.turn, tool, _object_of(tool, args), _succeeded(item)))
 
 
-def record_declined(session_id: str, tool: str, args: dict[str, Any] | None) -> None:
+def record_declined(session_id: str, tool: str, args: dict[str, Any] | None, *, expired: bool = False) -> None:
     """The user pressed Deny on a card: the action did not happen, and a later "did you do it?"
     has to be answerable without asking for the same approval again."""
     if not tool:
         return
     with _lock:
         s = _sessions.setdefault(session_id, _Session())
-        s.entries.append(Entry(s.turn, tool, _object_of(tool, args or {}), False, declined=True))
+        s.entries.append(Entry(s.turn, tool, _object_of(tool, args or {}), False, declined=not expired, expired=expired))
+
+
+def last_delete_status(session_id: str) -> str:
+    with _lock:
+        s = _sessions.get(session_id)
+        if not s or not s.entries:
+            return ""
+        entry = s.entries[-1]
+        if entry.tool != "delete_file" or s.turn - entry.turn >= MAX_TURNS_BACK:
+            return ""
+        if entry.expired:
+            return "No. The approval expired, so I didn't delete the file."
+        if entry.declined:
+            return "No. You declined the deletion, so I didn't delete the file."
+        return "Yes, I deleted the file." if entry.ok else "The deletion failed. I can't confirm the file is gone."
 
 
 def describe(session_id: str) -> str:
@@ -119,6 +145,8 @@ def describe(session_id: str) -> str:
         when = "this turn" if ago == 0 else ("1 turn ago" if ago == 1 else f"{ago} turns ago")
         obj = f" {e.obj}" if e.obj else ""
         outcome = "declined by the user, not done" if e.declined else ("ok" if e.ok else "failed")
+        if e.expired:
+            outcome = "approval expired, not done"
         lines.append(f"- {when}: {e.tool}{obj} ({outcome})")
     return "\n".join(lines)
 

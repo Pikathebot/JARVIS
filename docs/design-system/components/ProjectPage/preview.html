@@ -1,0 +1,78 @@
+<!-- @dsCard group="Surfaces" height=900 subtitle="A workspace's own page" -->
+<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;font-family:var(--font-text);color:var(--label)}
+.desk{position:relative;min-height:900px;overflow:hidden;background:#2b3444;padding:24px;box-sizing:border-box}
+.desk::before{content:"";position:absolute;inset:0;background:
+ radial-gradient(circle at 16% 20%,#4d86c4 0 64px,transparent 65px),
+ radial-gradient(circle at 80% 60%,#c98a4f 0 84px,transparent 85px)}
+.desk>*{position:relative}
+.glass{--t:.62;--f:36px;background:color-mix(in srgb,var(--glass-tint) calc(var(--t)*100%),transparent);backdrop-filter:blur(var(--f)) saturate(1.3);-webkit-backdrop-filter:blur(var(--f)) saturate(1.3);box-shadow:var(--shadow-panel),inset 0 0 0 1px var(--outline),inset 0 1px 0 rgba(255,255,255,.28)}
+[data-theme="light"] .glass{--t:.9} [data-theme="high-contrast"] .glass{--t:.9}
+.slab{border-radius:var(--radius-18);padding:56px 0 32px}
+.col{width:min(720px,100%);margin:0 auto;padding:0 24px;box-sizing:border-box;display:flex;flex-direction:column;gap:24px}
+.ic{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-style:normal;font-size:16px;line-height:1}
+.note{position:absolute;right:10px;bottom:6px;font:11px/14px var(--font-small);color:#ffffffb3}
+.sec>.h{display:flex;justify-content:space-between;padding:0 4px 6px;color:var(--label-secondary)}
+.card{background:var(--fill-tertiary);border-radius:var(--radius-14)}
+.fn{padding:6px 4px 0;color:var(--label-secondary)}
+.lk{color:var(--accent-text)}
+.dim{color:var(--label-secondary)} .dim3{color:var(--label-tertiary)}
+.row{display:flex;gap:12px;align-items:center;min-height:44px;padding:0 14px;box-sizing:border-box}
+.row+.row{border-top:1px solid var(--separator)}
+.row .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.btn{height:32px;padding:0 14px;border-radius:var(--radius-pill);display:inline-flex;align-items:center;--t:.10;--f:0px;box-shadow:var(--shadow-control-rest),inset 0 0 0 1px var(--outline)}
+.pad{padding:14px 16px}
+.st{display:flex;flex-direction:column;gap:6px;padding:14px 16px}
+.st .done{color:var(--label-secondary)}
+.cb{display:flex;gap:8px;align-items:center}.cb s{color:var(--label-secondary)}
+.cb i{width:14px;height:14px;border-radius:4px;box-shadow:inset 0 0 0 1.5px var(--label-tertiary);flex:none}
+.cb.on i{background:var(--accent-fill);box-shadow:none}
+</style></head><body><div class="desk"><div class="glass slab"><div class="col">
+
+<div>
+ <div style="display:flex;align-items:center;gap:8px"><span class="title-2" style="flex:1">Game development</span><i class="ic dim">&#xE712;</i></div>
+ <div class="footnote dim" style="margin-top:4px"><span class="data">D:\Games\prototype</span> &middot; <span class="lk">Open folder</span></div>
+ <div style="display:flex;align-items:center;gap:8px;margin-top:10px"><i class="ic" style="font-size:12px;color:var(--status-success)">&#xE73E;</i><span class="footnote" style="color:var(--status-success);flex:1">Indexed &middot; 189 files &middot; 2 min ago</span><span class="btn glass button-label">Reindex</span></div>
+</div>
+
+<div class="sec"><div class="h body-emphasis"><span>Instructions</span><span class="lk footnote">Edit</span></div>
+ <div class="card pad body">Answer as a game designer would. Prefer Unity C# examples. Keep scripts under 200 lines and say which file they go in.</div>
+ <div class="fn footnote">Sent to the model at the start of every chat in this project.</div></div>
+
+<div class="sec"><div class="h body-emphasis"><span>Project state</span><span class="lk footnote">Edit</span></div>
+ <div class="card st">
+  <span class="body-emphasis">Goal</span><span class="body">A small 2D roguelike prototype to test the combat loop.</span>
+  <span class="body-emphasis" style="margin-top:6px">Now</span><span class="body">Wiring dodge-roll into the player controller.</span>
+  <span class="body-emphasis" style="margin-top:6px">Next</span>
+  <span class="cb"><i></i><span class="body">Enemy hit-stun</span></span>
+  <span class="cb on"><i></i><s class="body">Room templates</s></span>
+  <span class="body-emphasis" style="margin-top:6px">Done</span>
+  <span class="footnote done">7 Nov &middot; Player movement and camera follow</span>
+  <span class="body-emphasis" style="margin-top:6px">Decisions</span>
+  <span class="footnote">5 Nov &middot; Tilemap over sprites per room: faster to author.</span>
+ </div>
+ <div class="fn footnote">Jarvis keeps this current as work lands. Stored in D:\Games\prototype\.jarvis\PROJECT.md, so you can edit it anywhere. A change reaches Jarvis from your next chat.</div></div>
+
+<div class="sec"><div class="h body-emphasis"><span>Memories</span></div>
+ <div class="card">
+  <div class="row"><i class="ic dim">&#xE718;</i><span class="grow body">Prefers short answers with the code first</span><span class="footnote dim">Preference</span><i class="ic dim3" style="font-size:14px">&#xE74D;</i></div>
+  <div class="row"><i class="ic dim">&#xE718;</i><span class="grow body">Targets Windows and uses Unity 6</span><span class="footnote dim">Fact</span><i class="ic dim3" style="font-size:14px">&#xE74D;</i></div>
+ </div>
+ <div class="fn footnote">What Jarvis remembers across chats in this project.</div></div>
+
+<div class="sec"><div class="h body-emphasis"><span>Files</span><span class="btn glass button-label" style="height:28px">Add files</span></div>
+ <div class="card">
+  <div class="row"><i class="ic dim">&#xE8A5;</i><span class="grow body">PlayerController.cs</span><span class="data dim">4.2 KB</span><i class="ic" style="font-size:12px;color:var(--status-success)">&#xE73E;</i></div>
+  <div class="row"><i class="ic dim">&#xE8A5;</i><span class="grow body">design-notes.md</span><span class="data dim">11 KB</span><i class="ic" style="font-size:12px;color:var(--status-success)">&#xE73E;</i></div>
+  <div class="row"><i class="ic dim">&#xE8A5;</i><span class="grow body">enemies.json</span><span class="data dim">1.1 KB</span><i class="ic dim3" style="font-size:12px">&#xE823;</i></div>
+  <div class="row"><span class="lk body">Show all 189</span></div>
+ </div>
+ <div class="fn footnote">Indexed so Jarvis can search them. Your folder is only read, never changed.</div></div>
+
+<div class="sec"><div class="h body-emphasis"><span>Chats</span><span class="lk footnote">New chat</span></div>
+ <div class="card">
+  <div class="row" style="min-height:34px"><span class="grow body">Dodge-roll timing</span><span class="footnote dim">Today</span></div>
+  <div class="row" style="min-height:34px"><span class="grow body">Room templates</span><span class="footnote dim">5 Nov</span></div>
+ </div></div>
+
+</div></div><span class="note">static rendition</span></div></body></html>

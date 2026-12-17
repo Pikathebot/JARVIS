@@ -97,6 +97,48 @@ def _events():
 
 # --- reading times ---
 
+def test_timetable_rejects_generated_times_in_subjects(cal):
+    request = "DBMS every Monday and Wednesday 10 to 11am, Operating Systems every Tuesday and Thursday 2 to 3:30pm"
+    for title, when, duration in [
+        ("DBMS — Monday, Wednesday 10:00–11:00", "2026-12-16 09:00", "60"),
+        ("Operating Systems — Tuesday, Thursday 14:00–17:30", "2026-12-15 14:00", "180"),
+    ]:
+        result = ce.calendar("add", title, when, duration, user_message=request)
+        assert result.startswith("Error: use only the subject") and not _events()
+
+
+def test_explicit_request_survives_omitted_tool_fields(cal):
+    request = "DBMS every Monday and Wednesday 10 to 11am, Operating Systems every Tuesday and Thursday 2 to 3:30pm"
+    for when, duration in [("Tuesday", ""), ("Tuesday 2pm", ""), ("Tuesday 10am", "1h")]:
+        result = ce.calendar("add", "Operating Systems", when, duration, user_message=request)
+        assert result.startswith("Error") and not _events()
+    assert ce.calendar("add", "Operating Systems", "Tuesday 2pm", "90m", user_message=request).startswith("Added")
+    before = _events()
+    for when in ("Friday", "Friday 3pm"):
+        assert ce.calendar("move", when=when, event="Operating", user_message="move it to Friday at 4pm").startswith("Error")
+        assert _events() == before
+    assert ce.calendar("move", when="4pm", event="Operating", user_message="move it from 2pm to 4pm").startswith("Moved")
+    assert ce.calendar("add", "Dentist", "Monday 10am", user_message="Dentist Monday 10am for 45 minutes").startswith("Error")
+
+
+def test_timed_classes_require_start_times_and_keep_recurrence(cal):
+    for title, day, clock, length, days, ends in [
+        ("DBMS", "2026-10-19", "10:00", "1h", "mon wed", "11:00"),
+        ("OS", "2026-10-20", "14:00", "1.5h", "tue thu", "15:30"),
+    ]:
+        repeat = f"weekly {days} until 2026-11-05"
+        before = _events()
+        assert "start time" in ce.calendar("add", title, day, length, repeat=repeat)
+        assert before == _events()
+        assert ce.calendar("add", title, day + " " + clock, length, repeat=repeat).startswith("Added")
+        event = _events()[-1]
+        assert event["start"][11:16] == clock and event["end"][11:16] == ends
+        assert event["until"] == "2026-11-05"
+        assert "start time" in ce.calendar("move", event=title, when=day, duration=length)
+        assert _events()[-1] == event
+        assert ce.calendar("add", title, day + " " + clock, "2h", repeat=repeat).startswith("Error")
+    assert ce.parse_duration("0")[1].startswith("Error")
+
 @pytest.mark.parametrize("when,expected,all_day", [
     ("tomorrow 3pm", datetime(2026, 10, 20, 15, 0), False),
     ("3pm on friday", datetime(2026, 10, 23, 15, 0), False),
@@ -357,11 +399,13 @@ def test_month_name_dates_are_all_day_this_year():
     assert ce.parse_when("feb 30", NOW)[2].startswith("Error")
 
 
-def test_yearly_birthday_is_all_day_and_comes_back_next_year(cal):
-    out = ce.calendar("add", title="Ravi's birthday", when="sept 19", repeat="yearly")
+@pytest.mark.parametrize("duration", ["", "all-day", "all day"])
+def test_yearly_birthday_is_all_day_and_comes_back_next_year(cal, duration):
+    out = ce.calendar("add", title="Ravi's birthday", when="sept 19", repeat="yearly", duration=duration)
     assert out.startswith("Added e") and "Sat 19 Sep, all day Ravi's birthday (every year)" in out
     assert "Ravi's birthday (every year)" in ce.calendar("agenda", when="2027-09-19")
     assert "Nothing on the calendar" in ce.calendar("agenda", when="2027-09-20")
+    assert ce.calendar("add", title="Timed", when="tomorrow 9am", duration="all-day").startswith("Error")
 
 
 def test_repeat_must_be_yearly_weekly_or_empty(cal):
